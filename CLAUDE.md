@@ -1,0 +1,129 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+dirpurge is a high-performance directory cleanup tool for finding and removing target folders like node_modules, vendor, .cache, and more. Built in Go, it uses concurrent scanning with goroutines for fast performance.
+
+**Important:** Target folders must be specified as the first positional argument (e.g., `dirpurge node_modules`). There is no default target.
+
+## Build and Run Commands
+
+```bash
+# Build the application
+go build -o dirpurge ./cmd                   # Linux/macOS
+go build -o dirpurge.exe ./cmd               # Windows
+
+# Run directly (must specify targets)
+go run ./cmd node_modules                    # Find node_modules
+go run ./cmd "node_modules,vendor" -d ~/dev  # Multiple targets
+
+# Install globally
+go install ./cmd
+
+# Build with optimizations (for releases)
+go build -ldflags="-s -w" -o dirpurge ./cmd
+
+# Development commands
+go fmt ./...                # Format code
+go vet ./...                # Vet code for issues
+
+# Testing
+go test ./...               # Run all tests
+go test ./internal/...      # Run all internal package tests
+go test ./internal/scanner -v  # Run scanner tests with verbose output
+go test ./internal/config -v   # Run config tests
+go test ./internal/deleter -v  # Run deleter tests
+
+# Race detection (important for concurrent code)
+go test ./internal/... -race          # Run tests with race detector
+go test ./internal/scanner -race -v   # Scanner race detection (verbose)
+go run -race ./cmd node_modules       # Run application with race detector
+
+# Run specific tests
+go test ./internal/scanner -run TestTargetDetection  # Run specific test
+go test ./internal/... -short                        # Run short tests only
+
+# Dependencies management
+go mod tidy                # Clean up dependencies
+go mod download            # Download dependencies
+```
+
+## Architecture
+
+The codebase follows a clean architecture pattern with clear separation of concerns:
+
+### Core Components
+
+1. **Scanner** (`internal/scanner/scanner.go`)
+   - Concurrent directory traversal using worker goroutines
+   - Work-stealing queue pattern with buffered channels
+   - Separate goroutines for size calculation to avoid blocking
+   - Stream results through channels for memory efficiency
+   - Two-phase processing: scanning completes first, size calculations continue in background
+
+2. **TUI** (`internal/tui/app.go`)
+   - Built with Bubble Tea framework (event-driven Model-View-Update pattern)
+   - Non-blocking result consumption from scanner via channels
+   - Real-time updates during scanning with tickCmd for continuous refresh
+   - Supports filtering, multi-select, and interactive deletion
+   - Delete operations trigger async deleter goroutines, updating item state through messages
+
+3. **Deleter** (`internal/deleter/deleter.go`)
+   - Platform-specific deletion strategies (Windows vs Unix)
+   - Falls back to OS commands (rmdir, rm -rf) for stubborn directories
+   - Dry-run mode simulates deletion with artificial delays
+
+4. **Config** (`internal/config/config.go`)
+   - Centralized configuration management
+   - Target folder patterns (user-specified, no defaults)
+   - Exclusion patterns and hidden directory handling
+   - Windows multi-drive support when scanning from root
+
+### Key Design Patterns
+
+- **Channel-based Communication**: Scanner sends results through channels to TUI, preventing memory buildup
+- **Two-phase Processing**: Directory scanning completes first, size calculations continue in background
+- **Work Distribution**: Uses buffered work channel with overflow handling via goroutine spawning
+- **Graceful Shutdown**: Proper cleanup with WaitGroups for scanner and size calculation workers
+
+## Important Implementation Details
+
+- Scanner uses `filepath.WalkDir` for efficient size calculation instead of recursive goroutines
+- Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag)
+- Delete operations run asynchronously - TUI receives completion/error via Bubble Tea messages
+- JSON output modes (`--json`, `--json-stream`) bypass TUI entirely for scripting/automation
+- Three output modes: Interactive TUI (default), JSON array (buffered), JSON stream (line-by-line)
+- **Error reporting in JSON mode**: Scan errors are written to stderr (not included in JSON stdout), and exit code is 1 if any errors occurred
+
+## Module Structure
+
+```
+cmd/main.go            - CLI entry point, flag parsing, mode selection (TUI/JSON/JSON-stream)
+internal/
+  scanner/             - Directory scanning and size calculation
+  tui/                 - Interactive terminal UI (Bubble Tea)
+  config/              - Configuration and settings
+  deleter/             - Safe deletion with status tracking
+```
+
+## Testing Strategy
+
+The project has comprehensive tests for core functionality:
+
+- **Config tests** (`internal/config/config_test.go`) - Test exclusion logic, target detection, path resolution
+- **Scanner tests** (`internal/scanner/scanner_test.go`) - Test concurrent scanning, target detection, risk analysis, statistics, nil logger handling
+- **Deleter tests** (`internal/deleter/deleter_test.go`) - Test deletion, dry-run mode, platform-specific behavior
+- **Test utilities** (`internal/scanner/testutil.go`) - Helper functions for creating test file trees and collecting results
+
+Tests use `t.TempDir()` for safe temporary directory creation and automatic cleanup. Always run tests with `-race` flag to catch concurrency issues since the scanner heavily uses goroutines and channels.
+
+## Key Considerations
+
+- The scanner must never block the TUI - results stream continuously via channels
+- Size calculations are expensive and run in separate goroutines to avoid blocking discovery
+- All file I/O errors are collected but don't stop the scan (fail-safe design)
+- Platform-specific handling: Windows multi-drive scanning, Windows vs Unix deletion commands
+- Flag parsing in `cmd/main.go`: First positional argument is target folders (required), followed by options
+- Deletion confirmation flow: delete-all mode requires `-y` flag or interactive confirmation to prevent accidents
