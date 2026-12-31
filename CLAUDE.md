@@ -12,18 +12,18 @@ dirpurge is a high-performance directory cleanup tool for finding and removing t
 
 ```bash
 # Build the application
-go build -o dirpurge ./cmd                   # Linux/macOS
-go build -o dirpurge.exe ./cmd               # Windows
+go build -o dirpurge ./cmd/dirpurge                   # Linux/macOS
+go build -o dirpurge.exe ./cmd/dirpurge               # Windows
 
 # Run directly (must specify targets)
-go run ./cmd node_modules                    # Find node_modules
-go run ./cmd "node_modules,vendor" -d ~/dev  # Multiple targets
+go run ./cmd/dirpurge node_modules                    # Find node_modules
+go run ./cmd/dirpurge "node_modules,vendor" -d ~/dev  # Multiple targets
 
 # Install globally
-go install ./cmd
+go install ./cmd/dirpurge
 
 # Build with optimizations (for releases)
-go build -ldflags="-s -w" -o dirpurge ./cmd
+go build -ldflags="-s -w" -o dirpurge ./cmd/dirpurge
 
 # Development commands
 go fmt ./...                # Format code
@@ -39,7 +39,7 @@ go test ./internal/deleter -v  # Run deleter tests
 # Race detection (important for concurrent code)
 go test ./internal/... -race          # Run tests with race detector
 go test ./internal/scanner -race -v   # Scanner race detection (verbose)
-go run -race ./cmd node_modules       # Run application with race detector
+go run -race ./cmd/dirpurge node_modules       # Run application with race detector
 
 # Run specific tests
 go test ./internal/scanner -run TestTargetDetection  # Run specific test
@@ -100,7 +100,7 @@ The codebase follows a clean architecture pattern with clear separation of conce
 ## Module Structure
 
 ```
-cmd/main.go            - CLI entry point, flag parsing, mode selection (TUI/JSON/JSON-stream)
+cmd/dirpurge/main.go   - CLI entry point, flag parsing, mode selection (TUI/JSON/JSON-stream)
 internal/
   scanner/             - Directory scanning and size calculation
   tui/                 - Interactive terminal UI (Bubble Tea)
@@ -125,5 +125,5 @@ Tests use `t.TempDir()` for safe temporary directory creation and automatic clea
 - Size calculations are expensive and run in separate goroutines to avoid blocking discovery
 - All file I/O errors are collected but don't stop the scan (fail-safe design)
 - Platform-specific handling: Windows multi-drive scanning, Windows vs Unix deletion commands
-- Flag parsing in `cmd/main.go`: First positional argument is target folders (required), followed by options
+- Flag parsing in `cmd/dirpurge/main.go`: First positional argument is target folders (required), followed by options
 - Deletion confirmation flow: delete-all mode requires `-y` flag or interactive confirmation to prevent accidents

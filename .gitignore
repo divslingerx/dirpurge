@@ -9,7 +9,7 @@
 *.dylib
 
 # Built binary
-dirpurge
+/dirpurge
 
 # Test binary, built with `go test -c`
 *.test

@@ -9,7 +9,7 @@ Built in Go for speed and efficiency, dirpurge is inspired by [npkill](https://g
 ### Using Go Install (Recommended)
 
 ```bash
-go install github.com/divslingerx/dirpurge/cmd@latest
+go install github.com/divslingerx/dirpurge/cmd/dirpurge@latest
 ```
 
 ### From Source
@@ -20,11 +20,11 @@ git clone https://github.com/divslingerx/dirpurge
 cd dirpurge
 
 # Build the binary
-go build -o dirpurge ./cmd       # Linux/macOS
-go build -o dirpurge.exe ./cmd   # Windows
+go build -o dirpurge ./cmd/dirpurge       # Linux/macOS
+go build -o dirpurge.exe ./cmd/dirpurge   # Windows
 
 # Optional: Install globally
-go install ./cmd
+go install ./cmd/dirpurge
 ```
 
 ## Usage
