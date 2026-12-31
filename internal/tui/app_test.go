@@ -512,3 +512,15 @@ func TestResults_StaySortedAndFilteredAsTheyArrive(t *testing.T) {
 		}
 	}
 }
+
+func TestResize_KeepsCursorVisible(t *testing.T) {
+	m := newTestModel()
+	for n := range 30 {
+		m = receive(m, &scanner.NodeModule{Path: fmt.Sprintf("/p/item%02d", n), Size: int64(100 - n)})
+	}
+	m, _ = press(m, "G")
+	m, _ = update(m, tea.WindowSizeMsg{Width: 120, Height: 20})
+	if !strings.Contains(m.View(), "item29") {
+		t.Error("the row under the cursor is off screen after shrinking the window")
+	}
+}
