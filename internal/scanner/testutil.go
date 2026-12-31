@@ -81,12 +81,11 @@ func WaitForChannel[T any](t *testing.T, ch <-chan T, timeout time.Duration, nam
 }
 
 // CollectResults collects all results from a channel with a timeout.
-// It returns when the channel is closed OR when no new results arrive for idleTimeout.
+// It fails the test if the scanner does not close the channel in time.
 func CollectResults(t *testing.T, ch <-chan *NodeModule, timeout time.Duration) []*NodeModule {
 	t.Helper()
 	var results []*NodeModule
 	deadline := time.After(timeout)
-	idleTimeout := 500 * time.Millisecond // Wait this long between results before assuming done
 
 	for {
 		select {
@@ -96,10 +95,6 @@ func CollectResults(t *testing.T, ch <-chan *NodeModule, timeout time.Duration) 
 				return results
 			}
 			results = append(results, result)
-			// Reset idle timer by continuing the loop
-		case <-time.After(idleTimeout):
-			// No new results for idleTimeout, assume we're done
-			return results
 		case <-deadline:
 			t.Fatalf("Timeout collecting results after %v (got %d results)", timeout, len(results))
 			return results

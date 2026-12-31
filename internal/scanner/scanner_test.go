@@ -429,7 +429,7 @@ func TestStop(t *testing.T) {
 
 	// Drain results
 	count := 0
-	timeout := time.After(10 * time.Second) // Increased timeout
+	timeout := time.After(5 * time.Second)
 	done := make(chan int)
 
 	go func() {
@@ -445,8 +445,7 @@ func TestStop(t *testing.T) {
 		// Scanner stopped and closed channel
 		t.Logf("Found %d modules before stopping", count)
 	case <-timeout:
-		t.Log("Scanner did not fully close channel in time")
-		// This is acceptable - stop works, channel just takes time to close
+		t.Fatal("Scanner did not close results channel after Stop")
 	}
 }
 
@@ -504,7 +503,9 @@ func TestDryRunMode(t *testing.T) {
 
 	tree := TestFileTree{
 		"project": TestFileTree{
-			"node_modules": TestFileTree{},
+			"node_modules": TestFileTree{
+				"file.txt": "12345",
+			},
 		},
 	}
 
@@ -529,9 +530,9 @@ func TestDryRunMode(t *testing.T) {
 		t.Fatalf("Expected 1 result, got %d", len(collected))
 	}
 
-	// In dry-run mode, size should be a fake value
-	if collected[0].Size == 0 {
-		t.Error("Expected non-zero fake size in dry-run mode")
+	// Dry-run previews must report the real size
+	if collected[0].Size != 5 {
+		t.Errorf("Expected real size 5 in dry-run mode, got %d", collected[0].Size)
 	}
 }
 

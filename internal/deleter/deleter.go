@@ -3,9 +3,12 @@ package deleter
 import (
 	"fmt"
 	"os"
-	"os/exec"
-	"runtime"
 	"time"
+)
+
+const (
+	deleteAttempts = 3
+	retryDelay     = 100 * time.Millisecond
 )
 
 // Deleter handles safe deletion of directories
@@ -29,58 +32,17 @@ func (d *Deleter) Delete(path string) error {
 		return nil
 	}
 
-	// Use platform-specific deletion
+	// Retry briefly, since another process may hold a file open for a moment.
+	// Never fall back to a shell command: cmd.exe would interpret characters
+	// such as & in the path.
 	var err error
-	switch runtime.GOOS {
-	case "windows":
-		err = d.deleteWindows(path)
-	default:
-		err = d.deleteUnix(path)
-	}
-
-	return err
-}
-
-// deleteWindows uses Windows-specific deletion
-func (d *Deleter) deleteWindows(path string) error {
-	// Try native Go removal first
-	err := os.RemoveAll(path)
-	if err == nil {
-		return nil
-	}
-
-	// Fall back to rmdir command for stubborn directories
-	cmd := exec.Command("cmd", "/c", "rmdir", "/s", "/q", path)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("failed to delete %s: %v (output: %s)", path, err, output)
-	}
-	return nil
-}
-
-// deleteUnix uses Unix-specific deletion
-func (d *Deleter) deleteUnix(path string) error {
-	// Try native Go removal first
-	err := os.RemoveAll(path)
-	if err == nil {
-		return nil
-	}
-
-	// Fall back to rm command for stubborn directories
-	cmd := exec.Command("rm", "-rf", path)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("failed to delete %s: %v (output: %s)", path, err, output)
-	}
-	return nil
-}
-
-// BatchDelete deletes multiple directories concurrently
-func (d *Deleter) BatchDelete(paths []string, progress func(path string, err error)) {
-	for _, path := range paths {
-		err := d.Delete(path)
-		if progress != nil {
-			progress(path, err)
+	for attempt := 0; attempt < deleteAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(retryDelay)
+		}
+		if err = os.RemoveAll(path); err == nil {
+			return nil
 		}
 	}
+	return fmt.Errorf("failed to delete %s: %w", path, err)
 }

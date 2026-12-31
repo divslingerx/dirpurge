@@ -388,3 +388,32 @@ func TestNewConfig(t *testing.T) {
 		t.Error("NewConfig() Exclude should be initialized to empty slice, not nil")
 	}
 }
+
+func TestScansAllDrives_OnlyForWindowsRoot(t *testing.T) {
+	tests := []struct {
+		goos   string
+		config Config
+		want   bool
+	}{
+		{"windows", Config{Directory: "/"}, true},
+		{"windows", Config{Directory: "\\"}, true},
+		{"windows", Config{Directory: "C:\\"}, false},
+		{"windows", Config{Directory: ".", FullScan: true}, false}, // Home directory only
+		{"linux", Config{Directory: "/"}, false},
+	}
+	for _, tt := range tests {
+		if got := tt.config.scansAllDrives(tt.goos); got != tt.want {
+			t.Errorf("%s %+v: got %v, want %v", tt.goos, tt.config, got, tt.want)
+		}
+	}
+}
+
+func TestShouldExclude_IgnoresHiddenParentsOfStartDirectory(t *testing.T) {
+	c := &Config{Directory: "/home/u/.work/app", ExcludeHidden: true}
+	if c.ShouldExclude("/home/u/.work/app") || c.ShouldExclude("/home/u/.work/app/src") {
+		t.Error("excluded a visible directory because the start path is hidden")
+	}
+	if !c.ShouldExclude("/home/u/.work/app/.git/x") {
+		t.Error("did not exclude a hidden directory below the start path")
+	}
+}

@@ -38,9 +38,12 @@ type Scanner struct {
 	opts     Options
 	results  chan *NodeModule
 	workChan chan string
-	wg       sync.WaitGroup
+	pending  sync.WaitGroup  // Directories queued or being processed
 	sizeWg   sync.WaitGroup  // Separate WaitGroup for size calculations
+	sizeSem  chan struct{}   // Limits concurrent size calculations
 	stopped  atomic.Bool
+	done     chan struct{}   // Closed by Stop
+	stopOnce sync.Once
 	errors   []error
 	errorMu  sync.Mutex
 	scanComplete chan bool  // Signal when directory scanning is done
@@ -58,6 +61,8 @@ func New(opts Options) *Scanner {
 		opts:         opts,
 		results:      make(chan *NodeModule, 100),
 		workChan:     make(chan string, 1000),
+		sizeSem:      make(chan struct{}, max(opts.Workers, 1)),
+		done:         make(chan struct{}),
 		errors:       make([]error, 0),
 		startTime:    time.Now(),
 		scanComplete: make(chan bool, 1),
@@ -69,8 +74,7 @@ func New(opts Options) *Scanner {
 // Start begins scanning all configured paths
 func (s *Scanner) Start() <-chan *NodeModule {
 	// Start directory scanning workers
-	for i := 0; i < s.opts.Workers; i++ {
-		s.wg.Add(1)
+	for i := 0; i < max(s.opts.Workers, 1); i++ {
 		go s.worker()
 	}
 
@@ -79,27 +83,25 @@ func (s *Scanner) Start() <-chan *NodeModule {
 
 	// Start scanning each root path concurrently
 	for _, root := range rootPaths {
-		s.wg.Add(1)
+		s.pending.Add(1)
 		go func(path string) {
-			defer s.wg.Done()
+			defer s.pending.Done()
 			s.scanRoot(path)
 		}(root)
 	}
 
-	// Signal when directory scanning is complete (not size calculation)
 	go func() {
-		s.wg.Wait()
+		// Directory scanning is complete once no directories are pending.
+		// Workers are not counted: they only exit after workChan is closed.
+		s.pending.Wait()
 		close(s.workChan)
 
 		// Always send the complete signal (no default case)
 		s.scanComplete <- true
 		close(s.scanComplete)
-	}()
 
-	// Close results channel when ALL size calculations are done
-	go func() {
-		s.wg.Wait()
-		s.sizeWg.Wait()  // Wait for size calculations too
+		// Close results channel when ALL size calculations are done
+		s.sizeWg.Wait()
 		close(s.results)
 	}()
 
@@ -108,7 +110,10 @@ func (s *Scanner) Start() <-chan *NodeModule {
 
 // Stop halts the scanning process
 func (s *Scanner) Stop() {
-	s.stopped.Store(true)
+	s.stopOnce.Do(func() {
+		s.stopped.Store(true)
+		close(s.done)
+	})
 }
 
 // GetStats returns current scanning statistics
@@ -132,9 +137,6 @@ func (s *Scanner) GetErrors() []error {
 }
 
 func (s *Scanner) addError(err error) {
-	if s.opts.Config.HideErrors {
-		return
-	}
 	s.errorMu.Lock()
 	s.errors = append(s.errors, err)
 	s.errorMu.Unlock()
@@ -155,22 +157,23 @@ func (s *Scanner) scanRoot(root string) {
 	}
 
 	// Add to work queue
+	s.pending.Add(1)
 	select {
 	case s.workChan <- root:
 	default:
 		// Queue full, process directly
 		s.processDirectory(root)
+		s.pending.Done()
 	}
 }
 
 func (s *Scanner) worker() {
-	defer s.wg.Done()
-
 	for path := range s.workChan {
-		if s.stopped.Load() {
-			return
+		// After Stop, keep draining so pending reaches zero
+		if !s.stopped.Load() {
+			s.processDirectory(path)
 		}
-		s.processDirectory(path)
+		s.pending.Done()
 	}
 }
 
@@ -220,16 +223,14 @@ func (s *Scanner) processDirectory(dirPath string) {
 
 		// Add subdirectory to work queue
 		if entry.IsDir() {
+			s.pending.Add(1)
 			select {
 			case s.workChan <- fullPath:
 				// Successfully queued
 			default:
-				// Queue is full, spawn goroutine
-				s.wg.Add(1)
-				go func(p string) {
-					defer s.wg.Done()
-					s.processDirectory(p)
-				}(fullPath)
+				// Queue is full, process it here rather than adding goroutines
+				s.processDirectory(fullPath)
+				s.pending.Done()
 			}
 		}
 	}
@@ -279,20 +280,16 @@ func (s *Scanner) handleTargetFolder(path string, parentPath string) {
 	go func() {
 		defer s.sizeWg.Done()
 		
-		if s.opts.Config.DryRun {
-			// In dry-run mode, use a fake size
-			nm.Size = int64(1024 * 1024 * (10 + len(path)%100))
-		} else {
-			nm.Size = s.calculateSize(path)
-		}
+		s.sizeSem <- struct{}{}
+		nm.Size = s.calculateSize(path)
+		<-s.sizeSem
 		
 		s.totalSize.Add(nm.Size)
 		
-		// Send result
+		// Wait for the consumer however slow it is, unless the scan is stopped
 		select {
 		case s.results <- nm:
-		case <-time.After(5 * time.Second):
-			// Timeout if channel is blocked
+		case <-s.done:
 		}
 	}()
 }
@@ -326,60 +323,6 @@ func (s *Scanner) calculateSize(path string) int64 {
 }
 
 // Removed sizeWorker - using simpler goroutine-per-item with efficient calculateSize
-
-func (s *Scanner) analyzeRisk(path string) (bool, string) {
-	lowerPath := strings.ToLower(path)
-	
-	// System application directories
-	systemPaths := []struct {
-		pattern string
-		reason  string
-	}{
-		{"/applications/", "System application directory"},
-		{"\\program files", "System application directory"},
-		{"\\appdata\\", "Application data directory"},
-		{"/library/", "System library directory"},
-		{"/usr/local/", "System directory"},
-		{"/opt/", "System directory"},
-		{"/.config/", "Configuration directory"},
-		{"\\.config\\", "Configuration directory"},
-		{"/snap/", "Snap package directory"},
-		{"/.local/share/", "Local application data"},
-		{"\\.local\\share\\", "Local application data"},
-	}
-	
-	for _, sp := range systemPaths {
-		if strings.Contains(lowerPath, sp.pattern) {
-			return true, sp.reason
-		}
-	}
-	
-	// Check for common application directories
-	appPatterns := []string{
-		"vscode", "discord", "slack", "spotify", "chrome",
-		"firefox", "edge", "brave", "opera", "vivaldi",
-		"intellij", "webstorm", "pycharm", "goland", "rider",
-		"datagrip", "android", "unity", "unreal", "godot",
-		"steam", "epic", "origin", "battle.net", "uplay",
-		"postman", "insomnia", "docker", "vagrant", "virtualbox",
-	}
-	
-	for _, app := range appPatterns {
-		if strings.Contains(lowerPath, app) {
-			return true, "Application directory"
-		}
-	}
-	
-	// Hidden directories (except .config which is already checked)
-	parts := strings.Split(filepath.ToSlash(path), "/")
-	for _, part := range parts {
-		if strings.HasPrefix(part, ".") && part != "." && part != ".." && !strings.Contains(part, ".config") {
-			return true, "Hidden directory"
-		}
-	}
-	
-	return false, ""
-}
 
 // MarshalJSON implements custom JSON marshaling
 func (nm *NodeModule) MarshalJSON() ([]byte, error) {

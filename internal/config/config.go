@@ -7,14 +7,14 @@ import (
 	"strings"
 )
 
-// Config holds all configuration options for npkillgo
+// Config holds all configuration options for dirpurge
 type Config struct {
 	// Search configuration
 	Directory   string   // Starting directory (-d, --directory)
 	FullScan    bool     // Scan from user home (-f, --full)
-	TargetFolders []string // Target folder names (-t, --target)
+	TargetFolders []string // Target folder names (first argument)
 	Exclude     []string // Exclude patterns (-E, --exclude)
-	ExcludeHidden bool   // Exclude hidden directories (-x, --exclude-hidden-directories)
+	ExcludeHidden bool   // Exclude hidden directories (-x, --exclude-hidden)
 	
 	// Behavior options
 	DeleteAll   bool   // Auto-delete all found folders (-D, --delete-all)
@@ -77,11 +77,17 @@ func (c *Config) GetRootPaths() []string {
 	startPath := c.GetStartPath()
 	
 	// On Windows, if scanning from root, scan all drives
-	if runtime.GOOS == "windows" && (startPath == "/" || c.FullScan) {
+	if c.scansAllDrives(runtime.GOOS) {
 		return getAllWindowsDrives()
 	}
 	
 	return []string{startPath}
+}
+
+// scansAllDrives reports whether the start directory means every drive. Only a
+// bare root does; a full scan covers just the home directory.
+func (c *Config) scansAllDrives(goos string) bool {
+	return goos == "windows" && !c.FullScan && (c.Directory == "/" || c.Directory == `\`)
 }
 
 // getAllWindowsDrives returns all available drive letters on Windows
@@ -100,7 +106,13 @@ func getAllWindowsDrives() []string {
 func (c *Config) ShouldExclude(path string) bool {
 	// Check if hidden directory should be excluded
 	if c.ExcludeHidden {
-		parts := strings.Split(filepath.ToSlash(path), "/")
+		// Only look below the start directory: the user chose that path, so
+		// hidden parents of it must not exclude everything
+		hiddenPath := path
+		if rel, err := filepath.Rel(c.GetStartPath(), path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			hiddenPath = rel
+		}
+		parts := strings.Split(filepath.ToSlash(hiddenPath), "/")
 		for _, part := range parts {
 			if strings.HasPrefix(part, ".") && part != "." && part != ".." {
 				return true

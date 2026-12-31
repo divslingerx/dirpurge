@@ -1,0 +1,72 @@
+package scanner
+
+import (
+	"testing"
+
+	"github.com/divslingerx/dirpurge/internal/config"
+)
+
+func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
+	t.Setenv("HOME", "/data/me")
+	t.Setenv("USERPROFILE", "/data/me")
+	s := New(Options{Config: config.NewConfig(), Workers: 1})
+
+	safe := []string{
+		// App names inside longer words
+		"/home/u/knowledge/node_modules",
+		"/home/u/original/node_modules",
+		"/home/u/community/node_modules",
+		"/home/u/my-chrome-extension/node_modules",
+		// System directory names inside a project
+		"/home/u/projects/applications/web/node_modules",
+		"/home/u/projects/library/node_modules",
+		"/home/u/projects/opt/node_modules",
+		"/home/u/projects/snap/node_modules",
+		// Regenerable caches in a project
+		"/home/u/projects/web/.cache",
+		"/home/u/projects/web/.next",
+		`C:\Users\u\projects\web\.turbo`,
+	}
+	for _, path := range safe {
+		if risky, reason := s.analyzeRisk(path); risky {
+			t.Errorf("%s: flagged as %q, want safe", path, reason)
+		}
+	}
+
+	risky := map[string]string{
+		// Application folders, including versioned and multi-word names
+		"/home/u/pycharm-2024.1/node_modules":       "Application directory",
+		"/home/u/google-chrome/node_modules":        "Application directory",
+		`D:\Games\Steam\node_modules`:               "Application directory",
+		`D:\SteamLibrary\node_modules`:              "Application directory",
+		`D:\Apps\Microsoft VS Code\node_modules`:    "Application directory",
+		`D:\Apps\Android Studio\node_modules`:       "Application directory",
+		"/home/u/.vscode-server/bin/node_modules":   "Application directory",
+		"/mnt/c/Program Files (x86)/x/node_modules": "System application directory",
+		"/mnt/c/Users/u/AppData/npm/node_modules":   "Application data directory",
+		// System directories, at the root or in a home directory
+		"/opt/vendor":                              "System directory",
+		"/snap/tool/node_modules":                  "Snap package directory",
+		"/home/u/snap/tool/node_modules":           "Snap package directory",
+		"/Users/u/Library/tool/node_modules":       "System library directory",
+		"/data/me/Library/tool/node_modules":       "System library directory",
+		"/Users/u/Applications/X.app/node_modules": "System application directory",
+		"/Volumes/Ext/Applications/X/node_modules": "System application directory",
+		"/home/u/.local/share/tool/node_modules":   "Local application data",
+		// Hidden targets that are not project caches
+		"/home/u/projects/web/.git":    "Hidden directory",
+		"/home/u/projects/web/.config": "Configuration directory",
+		"/home/u/.tool/web/.cache":     "Hidden directory",
+		"/home/u/.cache":               "Hidden directory",
+		"/Users/u/.cache":              "Hidden directory",
+		"/root/.cache":                 "Hidden directory",
+		"/data/me/.cache":              "Hidden directory",
+		`C:\Users\u\.cache`:            "Hidden directory",
+		"/mnt/c/Users/u/.cache":        "Hidden directory",
+	}
+	for path, want := range risky {
+		if got, reason := s.analyzeRisk(path); !got || reason != want {
+			t.Errorf("%s: got (%v, %q), want (true, %q)", path, got, reason, want)
+		}
+	}
+}
