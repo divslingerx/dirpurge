@@ -38,6 +38,10 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/home/u/projects/web/lib",
 		"/var/www",
 		"/library-app/vendor",
+		// Folders on or beside a WSL drive
+		"/mnt/c/projects",
+		"/mnt/data/projects/node_modules",
+		"/home/u/projects/mnt",
 		// Names that only look like a home directory
 		"/data/me2",
 		"/srv/home/vendor",
@@ -117,6 +121,11 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/mnt/c/Users/u": "Contains a home directory",
 		"/data":          "Contains a home directory",
 		"/data/me":       "Contains a home directory",
+		// Whole mounted drives, and the folder that holds them
+		"/mnt/data": "Contains a whole drive",
+		"/mnt":      "Contains a whole drive",
+		"/mnt/c":    "Contains a whole drive",
+		"/mnt/D":    "Contains a whole drive",
 		// Folders that contain a system directory
 		"/var":     "System directory",
 		"/private": "System directory",

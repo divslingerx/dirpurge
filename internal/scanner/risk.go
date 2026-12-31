@@ -98,6 +98,10 @@ func (s *Scanner) analyzeRisk(path string) (bool, string) {
 	if below := segmentsBelowDrive(segments); len(below) > 0 && driveDirs[below[0]] {
 		return true, "System directory"
 	}
+	// Drives are mounted directly in /mnt, such as /mnt/c in WSL
+	if segments[0] == "mnt" && len(segments) <= 2 {
+		return true, "Contains a whole drive"
+	}
 	if containsHome(path, segments) {
 		return true, "Contains a home directory"
 	}
