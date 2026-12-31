@@ -70,7 +70,8 @@ dirpurge vendor --dry-run
 ### Automation and Scripting
 
 ```bash
-# Auto-delete all found folders (use with caution!)
+# Delete found folders without interaction (use with caution!)
+# Risky folders are skipped; the exit code is 1 if anything failed
 dirpurge node_modules -D -y
 
 # Export results to JSON
@@ -88,17 +89,18 @@ dirpurge node_modules --json | jq 'length'
 When running in interactive mode (default), use these keyboard shortcuts:
 
 - `↑/↓` or `k/j` - Navigate up/down
-- `Space` - Delete selected folder
+- `Space` - Delete selected folder (asks first if risky)
 - `x` - Toggle selection (multi-select mode)
 - `a` - Select all visible items
 - `A` - Deselect all items
-- `d` - Delete all selected items
+- `d` - Delete all selected items (asks first)
 - `/` - Filter/search results
 - `s` - Cycle sort order (size, path, name, date)
 - `o` - Open parent directory in file explorer
-- `e` - Toggle error display
+- `e` - Show errors
 - `?` or `h` - Show help screen
-- `q` or `Ctrl+C` - Quit
+- `q` - Quit, after running deletes finish
+- `Ctrl+C` - Quit immediately
 
 ## Features
 
@@ -117,7 +119,7 @@ When running in interactive mode (default), use these keyboard shortcuts:
 ### Safety Features
 
 - Warning indicators for risky directories (system/application paths)
-- Confirmation prompt for delete-all mode
+- Confirmation prompt for risky folders, batch deletes and delete-all mode
 - Dry-run mode to preview deletions
 - Detailed error reporting
 
@@ -138,11 +140,11 @@ When running in interactive mode (default), use these keyboard shortcuts:
 | `-f, --full`             | Scan from user home directory                             |
 | `-E, --exclude PATTERNS` | Exclude patterns, comma-separated                         |
 | `-x, --exclude-hidden`   | Exclude hidden directories from scan                      |
-| `-D, --delete-all`       | Auto-delete all found folders                             |
-| `-y`                     | Skip delete-all confirmation warning                      |
+| `-D, --delete-all`       | Auto-delete found folders; risky ones need confirmation   |
+| `-y`                     | With `-D`, run unattended: no UI, risky folders skipped   |
 | `--dry-run`              | Simulate deletions without actually deleting              |
 | `-c, --bg-color COLOR`   | Highlight color (blue, cyan, magenta, red, white, yellow) |
-| `-e, --hide-errors`      | Hide error messages                                       |
+| `-e, --hide-errors`      | Hide error messages (JSON modes still exit with 1)        |
 | `-gb, --size-unit UNIT`  | Size display unit (auto, mb, gb)                          |
 | `-s, --sort TYPE`        | Sort results by: size, path, name, date (default: size)   |
 | `--json`                 | Output results as JSON array                              |
@@ -158,7 +160,7 @@ dirpurge achieves high performance through efficient architecture:
 1. **Concurrent scanning** - Worker pool with goroutines scanning directories in parallel
 2. **Channel-based streaming** - Results stream to UI without buffering in memory
 3. **Efficient file operations** - Uses optimized stdlib functions (ReadDir, WalkDir)
-4. **Platform-optimized deletion** - Native OS commands for stubborn directories
+4. **Safe deletion** - Uses Go's stdlib with brief retries, never a shell command
 5. **Asynchronous size calculation** - Size calculations don't block directory discovery
 
 ## Contributing

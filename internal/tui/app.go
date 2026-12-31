@@ -51,6 +51,11 @@ type ListItem struct {
 	Selected bool
 }
 
+// deletable reports whether the item can be selected or deleted
+func (i *ListItem) deletable() bool {
+	return i.State == StateNormal || i.State == StateError
+}
+
 // Model represents the TUI state
 type Model struct {
 	scanner      *scanner.Scanner
@@ -70,12 +75,13 @@ type Model struct {
 	width        int
 	height       int
 	showHelp     bool
+	showErrors   bool
+	quitting     bool // Waiting for running deletes before exiting
 	// Filter state
 	filterMode   bool
 	filterInput  string
-	filterCursor int
-	// Selection state
-	selectedCount int
+	// Items awaiting delete confirmation; nil when no prompt is open
+	pendingDelete []*ListItem
 }
 
 func newModel(results <-chan *scanner.NodeModule, s *scanner.Scanner, cfg *config.Config) *Model {
@@ -107,9 +113,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		if m.showHelp {
-			m.showHelp = false
+		if msg.String() == "ctrl+c" {
+			m.scanner.Stop()
+			return m, tea.Quit
+		}
+
+		if m.quitting {
+			return m, nil // Only ctrl+c works from here
+		}
+
+		if m.showHelp || m.showErrors {
+			m.showHelp, m.showErrors = false, false
 			return m, nil
+		}
+
+		if len(m.pendingDelete) > 0 {
+			return m.handleConfirmInput(msg)
 		}
 
 		// Handle filter mode input
@@ -118,20 +137,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		switch msg.String() {
-		case "ctrl+c", "q":
+		case "q":
 			m.scanner.Stop()
+			if m.deletingCount() > 0 {
+				m.quitting = true
+				return m, nil
+			}
 			return m, tea.Quit
 
 		case " ", "delete":
 			if len(m.filteredItems) > 0 && m.cursor < len(m.filteredItems) {
-				if m.filteredItems[m.cursor].State == StateNormal || m.filteredItems[m.cursor].State == StateError {
-					m.filteredItems[m.cursor].State = StateDeleting
-					// Find the actual index in the original items list
-					for i, item := range m.items {
-						if item == m.filteredItems[m.cursor] {
-							return m, m.deleteItem(i)
-						}
+				item := m.filteredItems[m.cursor]
+				if item.deletable() {
+					if item.Module.IsRisky {
+						m.pendingDelete = []*ListItem{item}
+						return m, nil
 					}
+					return m, m.deleteItems([]*ListItem{item})
 				}
 			}
 
@@ -180,13 +202,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 
 		case "?", "h":
-			m.showHelp = !m.showHelp
+			m.showHelp = true
+
+		case "e":
+			m.showErrors = true
 
 		case "/":
 			// Enter filter mode
 			m.filterMode = true
 			m.filterInput = ""
-			m.filterCursor = 0
 			return m, nil
 
 		case "s":
@@ -201,20 +225,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			nextIndex := (currentIndex + 1) % len(sortOptions)
 			m.config.SortBy = sortOptions[nextIndex]
-			m.sortItems()
+			m.keepCursorOnItem(m.sortItems)
 			return m, nil
 
 		case "x":
 			// Toggle selection for current item
 			if len(m.filteredItems) > 0 && m.cursor < len(m.filteredItems) {
 				item := m.filteredItems[m.cursor]
-				if item.State == StateNormal || item.State == StateError {
+				if item.deletable() {
 					item.Selected = !item.Selected
-					if item.Selected {
-						m.selectedCount++
-					} else {
-						m.selectedCount--
-					}
 					// Move to next item
 					if m.cursor < len(m.filteredItems)-1 {
 						m.cursor++
@@ -226,28 +245,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "a":
 			// Select all visible items
-			m.selectedCount = 0
 			for _, item := range m.filteredItems {
-				if item.State == StateNormal || item.State == StateError {
+				if item.deletable() {
 					item.Selected = true
-					m.selectedCount++
 				}
 			}
 			return m, nil
 
 		case "A":
-			// Deselect all items
-			for _, item := range m.filteredItems {
+			// Deselect all items, including any hidden by the filter
+			for _, item := range m.items {
 				item.Selected = false
 			}
-			m.selectedCount = 0
 			return m, nil
 
 		case "d":
-			// Delete all selected items
-			if m.selectedCount > 0 {
-				return m, m.deleteSelected()
-			}
+			// Delete all selected items, once confirmed
+			m.pendingDelete = m.selectedItems()
 			return m, nil
 		}
 
@@ -259,27 +273,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.items = append(m.items, item)
 		m.totalSize += msg.Size
-		m.sortItems()
-		m.applyFilter()
+		m.keepCursorOnItem(func() {
+			m.sortItems()
+			m.applyFilter()
+		})
+		if m.config.DeleteAll && !m.quitting {
+			if !msg.IsRisky {
+				return m, tea.Batch(m.waitForResults(), m.deleteItems([]*ListItem{item}))
+			}
+			// Leave risky folders selected for the user to confirm
+			item.Selected = true
+		}
 		return m, m.waitForResults()
 
 	case deletedMsg:
-		if msg.index < len(m.items) {
-			if msg.err != nil {
-				m.items[msg.index].State = StateError
-				m.items[msg.index].Error = msg.err.Error()
-				// Add error to errors list for display
-				m.errors = append(m.errors, fmt.Sprintf("%s: %v", filepath.Base(m.items[msg.index].Module.Path), msg.err))
-				// Keep only last 10 errors
-				if len(m.errors) > 10 {
-					m.errors = m.errors[len(m.errors)-10:]
-				}
-			} else {
-				m.items[msg.index].State = StateDeleted
-				m.items[msg.index].Selected = false // Clear selection on delete
-				m.freedSpace += m.items[msg.index].Module.Size
-				m.totalSize -= m.items[msg.index].Module.Size
+		if msg.err != nil {
+			msg.item.State = StateError
+			msg.item.Error = msg.err.Error()
+			// Add error to errors list for display
+			m.errors = append(m.errors, fmt.Sprintf("%s: %v", filepath.Base(msg.item.Module.Path), msg.err))
+			// Keep only last 10 errors
+			if len(m.errors) > 10 {
+				m.errors = m.errors[len(m.errors)-10:]
 			}
+		} else {
+			msg.item.State = StateDeleted
+			m.freedSpace += msg.item.Module.Size
+			m.totalSize -= msg.item.Module.Size
+		}
+		if m.quitting && m.deletingCount() == 0 {
+			return m, tea.Quit
 		}
 		return m, nil
 
@@ -310,8 +333,12 @@ func (m Model) View() string {
 	if m.showHelp {
 		return m.renderHelp()
 	}
+	if m.showErrors {
+		return m.renderErrors()
+	}
 
 	var b strings.Builder
+	selectedCount := len(m.selectedItems())
 
 	// Logo with inline stats
 	var logoLines []string
@@ -321,12 +348,12 @@ func (m Model) View() string {
 		}
 		// Add stats on specific lines
 		switch i {
-case 1:
+		case 5:
 			// Add error count if any
-			if len(m.errors) > 0 {
+			if count := len(m.visibleErrors()); count > 0 {
 				errorInfo := lipgloss.NewStyle().
 					Foreground(lipgloss.Color("196")).
-					Render(fmt.Sprintf("%d errors. 'e' to see", len(m.errors)))
+					Render(fmt.Sprintf("%d errors. 'e' to see", count))
 				logoLines = append(logoLines, fmt.Sprintf("%s   %s",
 					lipgloss.NewStyle().Foreground(lipgloss.Color("69")).Render(line),
 					errorInfo))
@@ -335,7 +362,7 @@ case 1:
 			}
 		case 2:
 			// Add releaseable space
-			releaseable := formatBytes(m.totalSize)
+			releaseable := FormatBytes(m.totalSize, m.config.SizeUnit)
 			stats := fmt.Sprintf("Releaseable space: %s",
 				lipgloss.NewStyle().Foreground(lipgloss.Color("226")).Render(releaseable))
 			logoLines = append(logoLines, fmt.Sprintf("%s   %s",
@@ -343,7 +370,7 @@ case 1:
 				stats))
 		case 3:
 			// Add space saved
-			saved := formatBytes(m.freedSpace)
+			saved := FormatBytes(m.freedSpace, m.config.SizeUnit)
 			stats := fmt.Sprintf("Space saved: %s",
 				lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Render(saved))
 			logoLines = append(logoLines, fmt.Sprintf("%s   %s",
@@ -379,7 +406,7 @@ case 1:
 	b.WriteString("\n")
 
 	// Optional status line for filter/selection
-	if m.filterInput != "" || m.selectedCount > 0 {
+	if m.filterInput != "" || selectedCount > 0 {
 		var statusParts []string
 		
 		if m.filterInput != "" {
@@ -390,8 +417,8 @@ case 1:
 				Render(filterInfo))
 		}
 		
-		if m.selectedCount > 0 {
-			selInfo := fmt.Sprintf("Selected: %d", m.selectedCount)
+		if selectedCount > 0 {
+			selInfo := fmt.Sprintf("Selected: %d", selectedCount)
 			statusParts = append(statusParts, lipgloss.NewStyle().
 				Foreground(lipgloss.Color("46")).
 				Bold(true).
@@ -404,7 +431,11 @@ case 1:
 	
 	// Controls bar
 	var controlsText string
-	if m.selectedCount > 0 {
+	if m.quitting {
+		controlsText = fmt.Sprintf(" Finishing %d delete(s) before quitting - Ctrl+C to quit now ", m.deletingCount())
+	} else if len(m.pendingDelete) > 0 {
+		controlsText = m.confirmPrompt()
+	} else if selectedCount > 0 {
 		controlsText = " d delete selected - A clear selection - x toggle - a select all "
 	} else {
 		controlsText = " CURSORS for select - SPACE to delete "
@@ -439,12 +470,16 @@ func (m *Model) renderTable() string {
 		if m.scanning {
 			return lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("  Searching...")
 		}
+		// Found items only appear once their size is known
+		if _, found, _, _ := m.scanner.GetStats(); found > 0 {
+			return lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("  Calculating sizes...")
+		}
 		// Show helpful message when nothing found
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("  No node_modules found in the scanned directories\n\n") +
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render(fmt.Sprintf("  No %s found in the scanned directories\n\n", strings.Join(m.config.TargetFolders, ", "))) +
 			lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Render("  Try:\n") +
 			lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Render("  • Running from a different directory\n") +
 			lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Render("  • Using -f flag to scan from home directory\n") +
-			lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Render("  • Using -t flag to search for other folders (vendor, .cache, etc.)")
+			lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Render("  • Searching for other folders, e.g. dirpurge \"vendor,.cache\"")
 	}
 	
 	if len(m.filteredItems) == 0 && m.filterInput != "" {
@@ -480,8 +515,8 @@ func (m *Model) renderTable() string {
 		if maxPathWidth < 20 {
 			maxPathWidth = 20
 		}
-		if len(displayPath) > maxPathWidth {
-			displayPath = "..." + displayPath[len(displayPath)-(maxPathWidth-3):]
+		if runes := []rune(displayPath); len(runes) > maxPathWidth {
+			displayPath = "..." + string(runes[len(runes)-(maxPathWidth-3):])
 		}
 		
 		// Format last modified
@@ -499,7 +534,7 @@ case 0:
 		}
 		
 		// Format size
-		size := formatBytes(item.Module.Size)
+		size := FormatBytes(item.Module.Size, m.config.SizeUnit)
 		
 		// Build the row with selection checkbox and status
 		var prefix string
@@ -519,13 +554,13 @@ case 0:
 			statusText = lipgloss.NewStyle().
 				Foreground(lipgloss.Color("226")).
 				Render("[Deleting...]")
-			row = fmt.Sprintf("%s%s %-*s %6s %8s", prefix, statusText, maxPathWidth-4, displayPath, lastMod, size)
+			row = fmt.Sprintf("%s%s %-*s %6s %10s", prefix, statusText, maxPathWidth-4, displayPath, lastMod, size)
 		case StateDeleted:
 			statusText = lipgloss.NewStyle().
 				Foreground(lipgloss.Color("46")).
 				Render("[DELETED]")
 			// Format the deleted row with strikethrough
-			pathSection := fmt.Sprintf("%-*s %6s %8s", maxPathWidth-4, displayPath, lastMod, size)
+			pathSection := fmt.Sprintf("%-*s %6s %10s", maxPathWidth-4, displayPath, lastMod, size)
 			row = fmt.Sprintf("%s%s    %s", prefix, statusText, 
 				lipgloss.NewStyle().
 					Foreground(lipgloss.Color("240")).
@@ -535,17 +570,17 @@ case 0:
 			statusText = lipgloss.NewStyle().
 				Foreground(lipgloss.Color("196")).
 				Render("[ERROR]")
-			row = fmt.Sprintf("%s%s      %-*s %6s %8s", prefix, statusText, maxPathWidth-4, displayPath, lastMod, size)
+			row = fmt.Sprintf("%s%s      %-*s %6s %10s", prefix, statusText, maxPathWidth-4, displayPath, lastMod, size)
 		default:
-			row = fmt.Sprintf("%s             %-*s %6s %8s", prefix, maxPathWidth-4, displayPath, lastMod, size)
+			if item.Module.IsRisky {
+				statusText = "⚠ RISKY"
+			}
+			row = fmt.Sprintf("%s%-13s%-*s %6s %10s", prefix, statusText, maxPathWidth-4, displayPath, lastMod, size)
 		}
 		
 		// Apply cursor highlighting (blue background) only for non-deleted items
 		if i == m.cursor && item.State != StateDeleted {
-			row = lipgloss.NewStyle().
-				Background(lipgloss.Color("33")).
-				Foreground(lipgloss.Color("255")).
-				Render(row)
+			row = m.highlightStyle().Render(row)
 		} else if item.State == StateNormal {
 			// Normal text color for non-deleted items
 			row = lipgloss.NewStyle().
@@ -593,7 +628,7 @@ dirpurge - Directory Cleaner
 
 KEYBOARD SHORTCUTS:
   ↑/↓, k/j     Move up/down
-  Space, Del   Delete selected folder
+  Space, Del   Delete selected folder (asks first if risky)
   PgUp/PgDn    Page up/down
   Home/End     Jump to first/last
   /            Filter results
@@ -601,9 +636,11 @@ KEYBOARD SHORTCUTS:
   s            Cycle sort (size/date/name/path)
   x            Toggle selection
   a/A          Select all / none
-  d            Delete selected items
+  d            Delete selected items (asks first)
   o            Open in file explorer
-  q, Ctrl+C    Quit
+  e            Show errors
+  q            Quit, after running deletes finish
+  Ctrl+C       Quit immediately
   ?            Toggle this help
 
 Press ? to return`
@@ -612,6 +649,63 @@ Press ? to return`
 		Padding(2).
 		Foreground(lipgloss.Color("252")).
 		Render(help)
+}
+
+// highlightStyle returns the cursor row style for the configured color
+func (m *Model) highlightStyle() lipgloss.Style {
+	background, foreground := "33", "255"
+	switch m.config.ValidateBgColor() {
+	case "cyan":
+		background = "30"
+	case "magenta":
+		background = "127"
+	case "red":
+		background = "160"
+	case "green":
+		background = "28"
+	case "white":
+		background, foreground = "255", "0"
+	case "yellow":
+		background, foreground = "226", "0"
+	}
+	return lipgloss.NewStyle().
+		Background(lipgloss.Color(background)).
+		Foreground(lipgloss.Color(foreground))
+}
+
+// visibleErrors returns scan and delete errors, or nil if they are hidden
+func (m *Model) visibleErrors() []string {
+	if m.config.HideErrors {
+		return nil
+	}
+	var errs []string
+	for _, err := range m.scanner.GetErrors() {
+		errs = append(errs, err.Error())
+	}
+	return append(errs, m.errors...)
+}
+
+func (m *Model) renderErrors() string {
+	errs := m.visibleErrors()
+	var b strings.Builder
+	switch {
+	case m.config.HideErrors:
+		b.WriteString("Errors are hidden by --hide-errors\n")
+	case len(errs) == 0:
+		b.WriteString("No errors\n")
+	default:
+		// Show the most recent errors that fit
+		shown := errs[max(0, len(errs)-max(m.height-6, 1)):]
+		fmt.Fprintf(&b, "Errors (%d of %d):\n", len(shown), len(errs))
+		for _, err := range shown {
+			if runes := []rune(err); len(runes) > max(m.width-4, 20) {
+				err = string(runes[:max(m.width-7, 17)]) + "..."
+			}
+			b.WriteString("  " + err + "\n")
+		}
+	}
+	b.WriteString("\nPress any key to return")
+	return b.String()
 }
 
 func (m *Model) renderFilterInput() string {
@@ -653,61 +747,51 @@ func (m *Model) adjustScroll() {
 }
 
 func (m *Model) sortItems() {
-	switch m.config.SortBy {
-	case "size":
-		sort.Slice(m.items, func(i, j int) bool {
-			return m.items[i].Module.Size > m.items[j].Module.Size
-		})
-	case "name":
-		sort.Slice(m.items, func(i, j int) bool {
-			return m.items[i].Module.ParentName < m.items[j].Module.ParentName
-		})
-	case "path":
-		sort.Slice(m.items, func(i, j int) bool {
-			return m.items[i].Module.Path < m.items[j].Module.Path
-		})
-	case "date":
-		sort.Slice(m.items, func(i, j int) bool {
-			return m.items[i].Module.LastModified.After(m.items[j].Module.LastModified)
-		})
-	}
-	// Also sort filtered items
-	if m.filteredItems != nil {
-		switch m.config.SortBy {
+	sortBy(m.items, m.config.SortBy)
+	sortBy(m.filteredItems, m.config.SortBy)
+}
+
+func sortBy(items []*ListItem, key string) {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i].Module, items[j].Module
+		switch key {
 		case "size":
-			sort.Slice(m.filteredItems, func(i, j int) bool {
-				return m.filteredItems[i].Module.Size > m.filteredItems[j].Module.Size
-			})
+			return a.Size > b.Size
 		case "name":
-			sort.Slice(m.filteredItems, func(i, j int) bool {
-				return m.filteredItems[i].Module.ParentName < m.filteredItems[j].Module.ParentName
-			})
+			return a.ParentName < b.ParentName
 		case "path":
-			sort.Slice(m.filteredItems, func(i, j int) bool {
-				return m.filteredItems[i].Module.Path < m.filteredItems[j].Module.Path
-			})
+			return a.Path < b.Path
 		case "date":
-			sort.Slice(m.filteredItems, func(i, j int) bool {
-				return m.filteredItems[i].Module.LastModified.After(m.filteredItems[j].Module.LastModified)
-			})
+			return a.LastModified.After(b.LastModified)
 		}
+		return false
+	})
+}
+
+// deleteItem captures the item itself, because sorting changes list indexes
+// while the delete is running.
+func (m *Model) deleteItem(item *ListItem) tea.Cmd {
+	del, path := m.deleter, item.Module.Path
+	return func() tea.Msg {
+		return deletedMsg{item: item, err: del.Delete(path)}
 	}
 }
 
-func (m *Model) deleteItem(index int) tea.Cmd {
-	return func() tea.Msg {
-		if index >= len(m.items) {
-			return nil
-		}
-		
-		item := m.items[index]
-		err := m.deleter.Delete(item.Module.Path)
-		
-		return deletedMsg{
-			index: index,
-			err:   err,
+// keepCursorOnItem runs a change that reorders the list, then moves the cursor
+// back to the item it was on so a keypress cannot act on a different one.
+func (m *Model) keepCursorOnItem(change func()) {
+	var current *ListItem
+	if m.cursor < len(m.filteredItems) {
+		current = m.filteredItems[m.cursor]
+	}
+	change()
+	for i, item := range m.filteredItems {
+		if item == current {
+			m.cursor = i
+			break
 		}
 	}
+	m.adjustScroll()
 }
 
 func (m *Model) openInExplorer(path string) {
@@ -728,7 +812,15 @@ func (m *Model) openInExplorer(path string) {
 
 // Helper functions
 
-func formatBytes(bytes int64) string {
+// FormatBytes formats a size in the given unit: auto, mb or gb
+func FormatBytes(bytes int64, sizeUnit string) string {
+	switch sizeUnit {
+	case "mb":
+		return fmt.Sprintf("%.2f MB", float64(bytes)/(1<<20))
+	case "gb":
+		return fmt.Sprintf("%.2f GB", float64(bytes)/(1<<30))
+	}
+
 	const unit = 1024
 	if bytes < unit {
 		return fmt.Sprintf("%d B", bytes)
@@ -747,8 +839,8 @@ func formatBytes(bytes int64) string {
 type scanCompleteMsg struct{}
 
 type deletedMsg struct {
-	index int
-	err   error
+	item *ListItem
+	err  error
 }
 
 type tickMsg time.Time
@@ -781,25 +873,64 @@ func (m Model) waitForScanComplete() tea.Cmd {
 	}
 }
 
-func (m *Model) deleteSelected() tea.Cmd {
-	var cmds []tea.Cmd
-	
-	// Mark all selected items as deleting
-	for i, item := range m.items {
-		if item.Selected && (item.State == StateNormal || item.State == StateError) {
-			item.State = StateDeleting
-			item.Selected = false
-			cmds = append(cmds, m.deleteItem(i))
+// selectedItems returns every selected item, including any hidden by the filter
+func (m *Model) selectedItems() []*ListItem {
+	var selected []*ListItem
+	for _, item := range m.items {
+		if item.Selected && item.deletable() {
+			selected = append(selected, item)
 		}
 	}
-	
-	m.selectedCount = 0
-	
-	if len(cmds) == 0 {
-		return nil
+	return selected
+}
+
+func (m *Model) deletingCount() int {
+	count := 0
+	for _, item := range m.items {
+		if item.State == StateDeleting {
+			count++
+		}
 	}
-	
+	return count
+}
+
+func (m *Model) deleteItems(items []*ListItem) tea.Cmd {
+	var cmds []tea.Cmd
+	for _, item := range items {
+		item.State = StateDeleting
+		item.Selected = false
+		cmds = append(cmds, m.deleteItem(item))
+	}
 	return tea.Batch(cmds...)
+}
+
+func (m Model) handleConfirmInput(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	items := m.pendingDelete
+	m.pendingDelete = nil
+
+	if key.String() == "y" || key.String() == "Y" {
+		return m, m.deleteItems(items)
+	}
+	return m, nil // Any other key cancels
+}
+
+func (m *Model) confirmPrompt() string {
+	const keys = "y = yes, any other key = cancel"
+	if len(m.pendingDelete) == 1 {
+		module := m.pendingDelete[0].Module
+		if module.IsRisky {
+			return fmt.Sprintf(" Delete RISKY folder (%s)? %s: %s ", module.RiskReason, keys, module.Path)
+		}
+		return fmt.Sprintf(" Delete folder? %s: %s ", keys, module.Path)
+	}
+
+	risky := 0
+	for _, item := range m.pendingDelete {
+		if item.Module.IsRisky {
+			risky++
+		}
+	}
+	return fmt.Sprintf(" Delete %d folders (%d risky)? %s ", len(m.pendingDelete), risky, keys)
 }
 
 func (m Model) handleFilterInput(key tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -818,29 +949,16 @@ func (m Model) handleFilterInput(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 		
 	case "backspace":
-		if len(m.filterInput) > 0 {
-			m.filterInput = m.filterInput[:len(m.filterInput)-1]
+		if runes := []rune(m.filterInput); len(runes) > 0 {
+			m.filterInput = string(runes[:len(runes)-1])
 			m.applyFilter()
-		}
-		return m, nil
-		
-	case "left":
-		if m.filterCursor > 0 {
-			m.filterCursor--
-		}
-		return m, nil
-		
-	case "right":
-		if m.filterCursor < len(m.filterInput) {
-			m.filterCursor++
 		}
 		return m, nil
 		
 	default:
 		// Add character to filter
-		if len(key.String()) == 1 {
-			m.filterInput += key.String()
-			m.filterCursor = len(m.filterInput)
+		if (key.Type == tea.KeyRunes || key.Type == tea.KeySpace) && !key.Alt {
+			m.filterInput += string(key.Runes)
 			m.applyFilter()
 		}
 		return m, nil

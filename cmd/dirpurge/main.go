@@ -5,9 +5,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/divslingerx/dirpurge/internal/config"
+	"github.com/divslingerx/dirpurge/internal/deleter"
 	"github.com/divslingerx/dirpurge/internal/scanner"
 	"github.com/divslingerx/dirpurge/internal/tui"
 )
@@ -28,8 +30,9 @@ func main() {
 	}
 
 	// Warn about delete-all mode
-	if cfg.DeleteAll && !cfg.YesDelete && !cfg.JSON && !cfg.JSONStream {
-		fmt.Println("⚠️  WARNING: --delete-all will automatically delete ALL found folders!")
+	if cfg.DeleteAll && !cfg.YesDelete {
+		fmt.Println("⚠️  WARNING: --delete-all will delete folders as soon as they are found!")
+		fmt.Println("Folders marked as risky are only selected, and still need confirmation.")
 		fmt.Println("This may have undesirable effects. Some applications need their node_modules.")
 		fmt.Print("Are you sure? (y/N): ")
 		
@@ -54,13 +57,20 @@ func main() {
 	// Handle different output modes
 	switch {
 	case cfg.JSONStream:
-		handleJSONStream(results, s)
-		// Exit with error code if there were scan errors
-		if len(s.GetErrors()) > 0 {
+		handleJSONStream(results)
+		if printErrors(s, cfg.HideErrors) {
 			os.Exit(1)
 		}
 	case cfg.JSON:
-		handleJSON(results, s)
+		handleJSON(results)
+		if printErrors(s, cfg.HideErrors) {
+			os.Exit(1)
+		}
+	case cfg.DeleteAll && cfg.YesDelete:
+		ok := handleDeleteAll(results, cfg)
+		if printErrors(s, cfg.HideErrors) || !ok {
+			os.Exit(1)
+		}
 	default:
 		// Interactive TUI mode
 		if err := tui.Run(results, s, cfg); err != nil {
@@ -84,13 +94,14 @@ func parseFlags() *config.Config {
 	excludeStrLong := flag.String("exclude", "", "Exclude directories from search (comma-separated)")
 
 	flag.BoolVar(&cfg.ExcludeHidden, "x", false, "")
-	flag.BoolVar(&cfg.ExcludeHidden, "exclude-hidden-directories", false, "Exclude hidden directories from search")
+	flag.BoolVar(&cfg.ExcludeHidden, "exclude-hidden", false, "Exclude hidden directories from search")
+	flag.BoolVar(&cfg.ExcludeHidden, "exclude-hidden-directories", false, "Same as --exclude-hidden")
 
 	// Behavior options
 	flag.BoolVar(&cfg.DeleteAll, "D", false, "")
-	flag.BoolVar(&cfg.DeleteAll, "delete-all", false, "Auto-delete all found folders")
+	flag.BoolVar(&cfg.DeleteAll, "delete-all", false, "Auto-delete found folders (risky ones need confirmation)")
 
-	flag.BoolVar(&cfg.YesDelete, "y", false, "Skip delete-all warning")
+	flag.BoolVar(&cfg.YesDelete, "y", false, "With --delete-all, run unattended: no warning, no UI, risky folders skipped")
 
 	flag.BoolVar(&cfg.DryRun, "dry-run", false, "Simulate deletions without actually deleting")
 
@@ -121,10 +132,23 @@ func parseFlags() *config.Config {
 	// Performance options
 	flag.IntVar(&cfg.Workers, "workers", cfg.Workers, "Number of concurrent workers")
 
-	flag.Parse()
-
 	// First positional argument is target folders (required)
-	args := flag.Args()
+	args := parseInterspersed(os.Args[1:])
+	if len(args) > 1 {
+		fmt.Fprintf(os.Stderr, "Error: unexpected arguments: %s\n", strings.Join(args[1:], " "))
+		fmt.Fprintln(os.Stderr, "Separate multiple targets with commas, e.g. \"node_modules,vendor\"")
+		os.Exit(1)
+	}
+	if cfg.DeleteAll && (cfg.JSON || cfg.JSONStream) {
+		fmt.Fprintln(os.Stderr, "Error: --delete-all cannot be combined with --json or --json-stream")
+		os.Exit(1)
+	}
+	requireOneOf("--sort", cfg.SortBy, "size", "path", "name", "date")
+	requireOneOf("--size-unit", cfg.SizeUnit, "auto", "mb", "gb")
+	if cfg.Workers < 1 {
+		fmt.Fprintln(os.Stderr, "Error: --workers must be at least 1")
+		os.Exit(1)
+	}
 	if len(args) > 0 {
 		// First arg is targets (comma-separated)
 		targets := args[0]
@@ -164,6 +188,42 @@ func parseFlags() *config.Config {
 	return cfg
 }
 
+// parseInterspersed parses flags that appear before or after positional
+// arguments and returns the positionals. flag.Parse alone stops at the first
+// positional, which would silently ignore flags such as a trailing --dry-run.
+func parseInterspersed(args []string) []string {
+	var positional []string
+	for {
+		flag.CommandLine.Parse(args) // exits on error
+		args = flag.Args()
+		if len(args) == 0 {
+			return positional
+		}
+		positional = append(positional, args[0])
+		args = args[1:]
+	}
+}
+
+// requireOneOf exits with an error if value is not one of the allowed values.
+func requireOneOf(name, value string, allowed ...string) {
+	if !slices.Contains(allowed, value) {
+		fmt.Fprintf(os.Stderr, "Error: %s must be one of: %s\n", name, strings.Join(allowed, ", "))
+		os.Exit(1)
+	}
+}
+
+// printErrors writes scan errors to stderr unless they are hidden, and reports
+// whether there were any.
+func printErrors(s *scanner.Scanner, hide bool) bool {
+	errs := s.GetErrors()
+	if !hide {
+		for _, err := range errs {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		}
+	}
+	return len(errs) > 0
+}
+
 func printHelp() {
 	fmt.Println(`dirpurge - Fast directory cleanup tool
 
@@ -179,14 +239,15 @@ ARGUMENTS:
                                Examples: node_modules, "vendor,.cache", target
 
 CONTROLS (Interactive Mode):
-  SPACE, DEL        Delete selected folder
+  SPACE, DEL        Delete selected folder (asks first if risky)
   ↑/↓, k/j         Move up/down
   PgUp/PgDn        Move page up/down
   Home/End         Jump to first/last
   /                Filter results
   o                Open parent directory
   e                Show errors
-  q, Ctrl+C        Quit
+  q                Quit, after running deletes finish
+  Ctrl+C           Quit immediately
 
 OPTIONS:
   -d, --directory PATH         Starting directory (default: current)
@@ -194,8 +255,8 @@ OPTIONS:
   -E, --exclude PATTERNS       Exclude patterns (comma-separated)
   -x, --exclude-hidden         Exclude hidden directories
 
-  -D, --delete-all             Auto-delete all found folders
-  -y                           Skip delete-all warning
+  -D, --delete-all             Auto-delete found folders (risky ones need confirmation)
+  -y                           With -D, run unattended: no UI, risky folders are skipped
   --dry-run                    Simulate deletions
 
   -c, --bg-color COLOR         Highlight color (blue, cyan, magenta, red, white, yellow)
@@ -216,7 +277,7 @@ EXAMPLES:
   dirpurge "node_modules,vendor" -d ~/dev  # Find multiple targets in ~/dev
   dirpurge .cache -f                       # Find .cache folders from home directory
   dirpurge target -E "important,work"      # Find 'target' folders, exclude patterns
-  dirpurge node_modules --delete-all -y    # Auto-delete all found folders
+  dirpurge node_modules --delete-all -y    # Delete without interaction
   dirpurge vendor --json > output.json     # Export results to JSON
 
 WARNING:
@@ -225,23 +286,54 @@ WARNING:
   Risky directories are marked with ⚠️`)
 }
 
-func handleJSONStream(results <-chan *scanner.NodeModule, s *scanner.Scanner) {
+// handleDeleteAll deletes folders without any interaction, for use in scripts.
+// Risky folders are skipped, since nobody is there to confirm them. It reports
+// whether every attempted delete succeeded.
+func handleDeleteAll(results <-chan *scanner.NodeModule, cfg *config.Config) bool {
+	del := deleter.New(false) // Dry runs never reach it
+	verb := "Deleted"
+	if cfg.DryRun {
+		verb = "Would delete"
+	}
+
+	var deleted, skipped, failed int
+	var freed int64
+	for result := range results {
+		if result.IsRisky {
+			skipped++
+			fmt.Printf("Skipped %s (risky: %s)\n", result.Path, result.RiskReason)
+			continue
+		}
+		if !cfg.DryRun {
+			if err := del.Delete(result.Path); err != nil {
+				failed++
+				if !cfg.HideErrors {
+					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				}
+				continue
+			}
+		}
+		deleted++
+		freed += result.Size
+		fmt.Printf("%s %s (%s)\n", verb, result.Path, tui.FormatBytes(result.Size, cfg.SizeUnit))
+	}
+
+	fmt.Printf("%s %d folder(s), %s. %d risky skipped, %d failed.\n",
+		verb, deleted, tui.FormatBytes(freed, cfg.SizeUnit), skipped, failed)
+	return failed == 0
+}
+
+func handleJSONStream(results <-chan *scanner.NodeModule) {
 	encoder := json.NewEncoder(os.Stdout)
 	for result := range results {
 		if err := encoder.Encode(result); err != nil {
 			fmt.Fprintf(os.Stderr, "JSON encoding error: %v\n", err)
 		}
 	}
-
-	// Output any scan errors to stderr
-	errors := s.GetErrors()
-	for _, err := range errors {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-	}
 }
 
-func handleJSON(results <-chan *scanner.NodeModule, s *scanner.Scanner) {
-	var allResults []*scanner.NodeModule
+func handleJSON(results <-chan *scanner.NodeModule) {
+	allResults := []*scanner.NodeModule{} // Not nil, so no results encode as []
 	for result := range results {
 		allResults = append(allResults, result)
 	}
@@ -250,17 +342,6 @@ func handleJSON(results <-chan *scanner.NodeModule, s *scanner.Scanner) {
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(allResults); err != nil {
 		fmt.Fprintf(os.Stderr, "JSON encoding error: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Output any scan errors to stderr
-	errors := s.GetErrors()
-	for _, err := range errors {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-	}
-
-	// Exit with error code if there were scan errors
-	if len(errors) > 0 {
 		os.Exit(1)
 	}
 }

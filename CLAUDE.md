@@ -71,8 +71,8 @@ The codebase follows a clean architecture pattern with clear separation of conce
    - Delete operations trigger async deleter goroutines, updating item state through messages
 
 3. **Deleter** (`internal/deleter/deleter.go`)
-   - Platform-specific deletion strategies (Windows vs Unix)
-   - Falls back to OS commands (rmdir, rm -rf) for stubborn directories
+   - Same deletion strategy on all platforms
+   - Uses `os.RemoveAll` with brief retries; never shells out, since `cmd.exe` would interpret characters in paths
    - Dry-run mode simulates deletion with artificial delays
 
 4. **Config** (`internal/config/config.go`)
@@ -85,22 +85,22 @@ The codebase follows a clean architecture pattern with clear separation of conce
 
 - **Channel-based Communication**: Scanner sends results through channels to TUI, preventing memory buildup
 - **Two-phase Processing**: Directory scanning completes first, size calculations continue in background
-- **Work Distribution**: Uses buffered work channel with overflow handling via goroutine spawning
+- **Work Distribution**: Uses a buffered work channel; when it is full, the worker processes the directory itself
 - **Graceful Shutdown**: Proper cleanup with WaitGroups for scanner and size calculation workers
 
 ## Important Implementation Details
 
 - Scanner uses `filepath.WalkDir` for efficient size calculation instead of recursive goroutines
-- Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag)
+- Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag). Rules live in `internal/scanner/risk.go` and match whole path segments, never substrings
 - Delete operations run asynchronously - TUI receives completion/error via Bubble Tea messages
 - JSON output modes (`--json`, `--json-stream`) bypass TUI entirely for scripting/automation
 - Three output modes: Interactive TUI (default), JSON array (buffered), JSON stream (line-by-line)
-- **Error reporting in JSON mode**: Scan errors are written to stderr (not included in JSON stdout), and exit code is 1 if any errors occurred
+- **Error reporting in JSON mode**: Scan errors are written to stderr (not included in JSON stdout), and exit code is 1 if any errors occurred. `--hide-errors` silences the messages but keeps the exit code
 
 ## Module Structure
 
 ```
-cmd/dirpurge/main.go   - CLI entry point, flag parsing, mode selection (TUI/JSON/JSON-stream)
+cmd/dirpurge/main.go   - CLI entry point, flag parsing, mode selection (TUI/JSON/JSON-stream/unattended delete)
 internal/
   scanner/             - Directory scanning and size calculation
   tui/                 - Interactive terminal UI (Bubble Tea)
@@ -124,6 +124,6 @@ Tests use `t.TempDir()` for safe temporary directory creation and automatic clea
 - The scanner must never block the TUI - results stream continuously via channels
 - Size calculations are expensive and run in separate goroutines to avoid blocking discovery
 - All file I/O errors are collected but don't stop the scan (fail-safe design)
-- Platform-specific handling: Windows multi-drive scanning, Windows vs Unix deletion commands
+- Platform-specific handling: Windows multi-drive scanning
 - Flag parsing in `cmd/dirpurge/main.go`: First positional argument is target folders (required), followed by options
-- Deletion confirmation flow: delete-all mode requires `-y` flag or interactive confirmation to prevent accidents
+- Deletion confirmation flow: `-D` asks once, then the TUI deletes safe folders as they are found and leaves risky ones selected for confirmation. `-D -y` runs unattended without the TUI and skips risky folders. It cannot be combined with JSON output
