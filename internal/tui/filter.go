@@ -35,13 +35,13 @@ func (m Model) handleFilterInput(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Exit filter mode
 		m.filterMode = false
 		m.filterInput = ""
-		m.applyFilter()
+		m.keepCursorOnItem(m.applyFilter)
 		return m, nil
 
 	case "enter":
-		// Apply filter and exit filter mode
+		// Apply filter and exit filter mode. An empty one shows all items again
 		m.filterMode = false
-		m.applyFilter()
+		m.keepCursorOnItem(m.applyFilter)
 		return m, nil
 
 	case "backspace":

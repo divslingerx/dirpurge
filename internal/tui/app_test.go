@@ -477,6 +477,24 @@ func TestEsc_ClearsAppliedFilter(t *testing.T) {
 	}
 }
 
+func TestFilterMode_KeepsCursorOnItemWhenCleared(t *testing.T) {
+	for _, key := range []tea.KeyType{tea.KeyEsc, tea.KeyEnter} {
+		m := newTestModel()
+		for _, path := range []string{"/a/vendor", "/b/vendor"} {
+			m, _ = update(m, &scanner.NodeModule{Path: path})
+		}
+		// Reopening the filter empties it, so either key then clears it
+		m, _ = press(m, "/", "b/", "enter", "/")
+		m, _ = update(m, tea.KeyMsg{Type: key})
+		if len(m.filteredItems) != 2 {
+			t.Fatalf("%v: shows %d items, want 2", key, len(m.filteredItems))
+		}
+		if got := m.filteredItems[m.cursor].Module.Path; got != "/b/vendor" {
+			t.Errorf("%v: cursor moved to %s, want /b/vendor", key, got)
+		}
+	}
+}
+
 func TestResults_StaySortedAndFilteredAsTheyArrive(t *testing.T) {
 	for _, key := range []string{"size", "date", "name", "path"} {
 		for _, filter := range []string{"", "keep"} {
