@@ -89,13 +89,17 @@ func (s *Scanner) analyzeRisk(path string) (bool, string) {
 		rooted = "/" + strings.Join(segments[2:], "/")
 	}
 	for _, dir := range rootDirs {
-		// The added slash makes the folder itself match too
-		if strings.HasPrefix(rooted+"/", dir.prefix) {
+		// The added slash makes the folder itself match too. A folder that
+		// contains a system directory, such as /var, is just as risky.
+		if strings.HasPrefix(rooted+"/", dir.prefix) || strings.HasPrefix(dir.prefix, rooted+"/") {
 			return true, dir.reason
 		}
 	}
 	if below := segmentsBelowDrive(segments); len(below) > 0 && driveDirs[below[0]] {
 		return true, "System directory"
+	}
+	if containsHome(path, segments) {
+		return true, "Contains a home directory"
 	}
 	if len(home) > 0 {
 		if reason, ok := homeDirs[home[0]]; ok {
@@ -155,32 +159,69 @@ func segmentsBelowDrive(segments []string) []string {
 // path is not inside one. Besides the current user's home it recognizes the
 // usual locations, since a scan can cover other users.
 func segmentsBelowHome(path string, segments []string) []string {
-	if dir, err := os.UserHomeDir(); err == nil {
-		homes := []string{dir}
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			homes = append(homes, resolved) // A scan can start from the real path
-		}
-		for _, home := range homes {
-			prefix := strings.TrimSuffix(normalizePath(home), "/") + "/"
-			if prefix != "/" && strings.HasPrefix(path, prefix) {
-				return strings.Split(strings.TrimPrefix(path, prefix), "/")
-			}
+	for _, prefix := range currentHomes() {
+		if strings.HasPrefix(path, prefix) {
+			return strings.Split(strings.TrimPrefix(path, prefix), "/")
 		}
 	}
 
 	if segments[0] == "root" {
 		return segments[1:]
 	}
+	if parent := homesParent(segments); parent >= 0 && len(segments) > parent+2 {
+		return segments[parent+2:]
+	}
+	return nil
+}
+
+// containsHome reports whether path is a home directory or contains one, in the
+// same locations as segmentsBelowHome.
+func containsHome(path string, segments []string) bool {
+	for _, prefix := range currentHomes() {
+		if strings.HasPrefix(prefix, path+"/") {
+			return true
+		}
+	}
+	if len(segments) == 1 && segments[0] == "root" {
+		return true
+	}
+	parent := homesParent(segments)
+	return parent >= 0 && len(segments) <= parent+2
+}
+
+// currentHomes returns the current user's home directory, normalized and ending
+// with a slash, along with its real location if that differs.
+func currentHomes() []string {
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	homes := []string{dir}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != dir {
+		homes = append(homes, resolved) // A scan can start from the real path
+	}
+	var prefixes []string
+	for _, home := range homes {
+		if prefix := strings.TrimSuffix(normalizePath(home), "/") + "/"; prefix != "/" {
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	return prefixes
+}
+
+// homesParent returns the index of the segment that usually holds every user's
+// home directory, or -1 if path does not go through one.
+func homesParent(segments []string) int {
 	parent := 0 // /home/<user>, /Users/<user>
 	if strings.HasSuffix(segments[0], ":") {
 		parent = 1 // C:\Users\<user>
 	} else if segments[0] == "mnt" {
 		parent = 2 // /mnt/c/Users/<user> in WSL
 	}
-	if len(segments) > parent+2 && (segments[parent] == "home" || segments[parent] == "users") {
-		return segments[parent+2:]
+	if len(segments) > parent && (segments[parent] == "home" || segments[parent] == "users") {
+		return parent
 	}
-	return nil
+	return -1
 }
 
 // normalizePath lowercases path and uses forward slashes on every platform.

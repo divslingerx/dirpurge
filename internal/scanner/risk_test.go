@@ -38,6 +38,11 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/home/u/projects/web/lib",
 		"/var/www",
 		"/library-app/vendor",
+		// Names that only look like a home directory
+		"/data/me2",
+		"/srv/home/vendor",
+		"/home/u/projects/home",
+		"/home/u/projects/users",
 	}
 	for _, path := range safe {
 		if risky, reason := s.analyzeRisk(path); risky {
@@ -100,6 +105,21 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/data/me/.cache":              "Hidden directory",
 		`C:\Users\u\.cache`:            "Hidden directory",
 		"/mnt/c/Users/u/.cache":        "Hidden directory",
+		// Home directories themselves, and folders that contain them
+		"/home":          "Contains a home directory",
+		"/home/u":        "Contains a home directory",
+		"/root":          "Contains a home directory",
+		"/Users":         "Contains a home directory",
+		"/Users/u":       "Contains a home directory",
+		`C:\Users`:       "Contains a home directory",
+		`C:\Users\u`:     "Contains a home directory",
+		"/mnt/c/Users":   "Contains a home directory",
+		"/mnt/c/Users/u": "Contains a home directory",
+		"/data":          "Contains a home directory",
+		"/data/me":       "Contains a home directory",
+		// Folders that contain a system directory
+		"/var":     "System directory",
+		"/private": "System directory",
 	}
 	for path, want := range risky {
 		if got, reason := s.analyzeRisk(path); !got || reason != want {
