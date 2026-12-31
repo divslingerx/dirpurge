@@ -19,7 +19,7 @@ import (
 	"github.com/divslingerx/dirpurge/internal/tui"
 )
 
-const version = "v0.4.0"
+const version = "v0.5.0"
 
 var errNotDirectory = errors.New("not a directory")
 
