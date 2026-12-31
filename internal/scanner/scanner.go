@@ -3,6 +3,7 @@ package scanner
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,6 +15,9 @@ import (
 	"github.com/divslingerx/dirpurge/internal/config"
 	"github.com/divslingerx/dirpurge/internal/format"
 )
+
+// maxPackageJSON is far larger than any real package.json
+const maxPackageJSON = 1 << 20
 
 // NodeModule represents a found node_modules directory
 type NodeModule struct {
@@ -153,6 +157,7 @@ func (s *Scanner) scanRoot(root string) {
 		return
 	}
 	if !info.IsDir() {
+		s.addError(fmt.Errorf("%s is not a directory", root))
 		return
 	}
 
@@ -251,7 +256,7 @@ func (s *Scanner) handleTargetFolder(path string, parentPath string) {
 	// Try to read package.json for project name
 	if filepath.Base(path) == "node_modules" {
 		packageJSONPath := filepath.Join(parentPath, "package.json")
-		if data, err := os.ReadFile(packageJSONPath); err == nil {
+		if data, err := readPackageJSON(packageJSONPath); err == nil {
 			var pkg struct {
 				Name    string `json:"name"`
 				Version string `json:"version"`
@@ -279,8 +284,13 @@ func (s *Scanner) handleTargetFolder(path string, parentPath string) {
 		defer s.sizeWg.Done()
 
 		s.sizeSem <- struct{}{}
-		nm.Size = s.calculateSize(path)
+		size, hasExcluded := s.calculateSize(path)
 		<-s.sizeSem
+
+		nm.Size = size
+		if hasExcluded && !nm.IsRisky {
+			nm.IsRisky, nm.RiskReason = true, "contains an excluded folder"
+		}
 
 		s.totalSize.Add(nm.Size)
 
@@ -292,8 +302,22 @@ func (s *Scanner) handleTargetFolder(path string, parentPath string) {
 	}()
 }
 
-func (s *Scanner) calculateSize(path string) int64 {
-	var size int64
+// readPackageJSON reads a package.json, but only if it is a regular file of a
+// sensible size: opening a named pipe would block forever.
+func readPackageJSON(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxPackageJSON {
+		return nil, fmt.Errorf("%s is not a readable package.json", path)
+	}
+	return os.ReadFile(path)
+}
+
+// calculateSize returns the total size of the files in path, and whether path
+// contains a folder that matches an exclude pattern.
+func (s *Scanner) calculateSize(path string) (size int64, hasExcluded bool) {
 
 	// Use efficient WalkDir - much faster than recursive goroutines
 	// The callback never returns an error, so neither does WalkDir
@@ -307,7 +331,9 @@ func (s *Scanner) calculateSize(path string) int64 {
 			return fs.SkipAll // Stop if scanner stopped
 		}
 
-		if !d.IsDir() {
+		if d.IsDir() {
+			hasExcluded = hasExcluded || p != path && s.opts.Config.MatchesExclude(p)
+		} else {
 			info, err := d.Info()
 			if err != nil {
 				s.addSizeError(err)
@@ -319,7 +345,7 @@ func (s *Scanner) calculateSize(path string) int64 {
 		return nil
 	})
 
-	return size
+	return size, hasExcluded
 }
 
 // addSizeError records a file whose size is missing from the total. Files that

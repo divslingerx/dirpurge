@@ -10,8 +10,8 @@ const (
 	deleteAttempts = 3
 	retryDelay     = 100 * time.Millisecond
 
-	// maxConcurrentDeletes keeps large batches from overloading the disk
-	maxConcurrentDeletes = 8
+	// MaxConcurrentDeletes keeps large batches from overloading the disk
+	MaxConcurrentDeletes = 8
 )
 
 // Deleter handles safe deletion of directories
@@ -26,7 +26,7 @@ func New(dryRun bool) *Deleter {
 	return &Deleter{
 		dryRun: dryRun,
 		remove: os.RemoveAll,
-		slots:  make(chan struct{}, maxConcurrentDeletes),
+		slots:  make(chan struct{}, MaxConcurrentDeletes),
 	}
 }
 

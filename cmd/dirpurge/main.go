@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/divslingerx/dirpurge/internal/config"
 	"github.com/divslingerx/dirpurge/internal/deleter"
@@ -58,8 +59,8 @@ func main() {
 	// Handle different output modes
 	switch {
 	case cfg.JSONStream:
-		handleJSONStream(results)
-		if printErrors(s, cfg.HideErrors) {
+		ok := handleJSONStream(results)
+		if printErrors(s, cfg.HideErrors) || !ok {
 			os.Exit(1)
 		}
 	case cfg.JSON:
@@ -68,7 +69,7 @@ func main() {
 			os.Exit(1)
 		}
 	case cfg.DeleteAll && cfg.YesDelete:
-		ok := handleDeleteAll(results, cfg)
+		ok := handleDeleteAll(results, cfg, deleter.New(false).Delete)
 		if printErrors(s, cfg.HideErrors) || !ok {
 			os.Exit(1)
 		}
@@ -117,7 +118,7 @@ func parseFlags() *config.Config {
 
 	// Display options
 	flag.StringVar(&cfg.BgColor, "c", cfg.BgColor, "")
-	flag.StringVar(&cfg.BgColor, "bg-color", cfg.BgColor, "Row highlight color (blue, cyan, magenta, red, white, yellow)")
+	flag.StringVar(&cfg.BgColor, "bg-color", cfg.BgColor, "Row highlight color (blue, cyan, green, magenta, red, white, yellow)")
 
 	flag.BoolVar(&cfg.HideErrors, "e", false, "")
 	flag.BoolVar(&cfg.HideErrors, "hide-errors", false, "Hide errors if any")
@@ -155,6 +156,15 @@ func parseFlags() *config.Config {
 	}
 	requireOneOf("--sort", cfg.SortBy, "size", "path", "name", "date")
 	requireOneOf("--size-unit", cfg.SizeUnit, "auto", "mb", "gb")
+	requireOneOf("--bg-color", cfg.BgColor, "blue", "cyan", "green", "magenta", "red", "white", "yellow")
+	if cfg.Directory == "" {
+		fmt.Fprintln(os.Stderr, "Error: --directory must not be empty")
+		os.Exit(1)
+	}
+	if cfg.FullScan && (isFlagSet("d") || isFlagSet("directory")) {
+		fmt.Fprintln(os.Stderr, "Error: --full cannot be combined with --directory")
+		os.Exit(1)
+	}
 	if cfg.Workers < 1 {
 		fmt.Fprintln(os.Stderr, "Error: --workers must be at least 1")
 		os.Exit(1)
@@ -189,7 +199,11 @@ func parseFlags() *config.Config {
 	}
 
 	if !cfg.Help && !cfg.Version && cfg.GetStartPath() == "" {
-		fmt.Fprintln(os.Stderr, "Error: --full needs a home directory, but none is set")
+		if cfg.FullScan {
+			fmt.Fprintln(os.Stderr, "Error: --full needs a home directory, but none is set")
+		} else {
+			fmt.Fprintln(os.Stderr, "Error: cannot determine the current directory")
+		}
 		os.Exit(1)
 	}
 
@@ -210,6 +224,13 @@ func parseInterspersed(args []string) []string {
 		positional = append(positional, args[0])
 		args = args[1:]
 	}
+}
+
+// isFlagSet reports whether the flag was given on the command line.
+func isFlagSet(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
 }
 
 // requireOneOf exits with an error if value is not one of the allowed values.
@@ -267,7 +288,7 @@ OPTIONS:
   -y                           With -D, run unattended: no UI, risky folders are skipped
   --dry-run                    Simulate deletions
 
-  -c, --bg-color COLOR         Highlight color (blue, cyan, magenta, red, white, yellow)
+  -c, --bg-color COLOR         Highlight color (blue, cyan, green, magenta, red, white, yellow)
   -e, --hide-errors            Hide errors
   -gb, --size-unit UNIT        Size unit (auto, mb, gb)
   -s, --sort TYPE              Sort by (size, path, name, date)
@@ -295,49 +316,67 @@ WARNING:
 }
 
 // handleDeleteAll deletes folders without any interaction, for use in scripts.
-// Risky folders are skipped, since nobody is there to confirm them. It reports
-// whether every attempted delete succeeded.
-func handleDeleteAll(results <-chan *scanner.NodeModule, cfg *config.Config) bool {
-	del := deleter.New(false) // Dry runs never reach it
+// Risky folders are skipped, since nobody is there to confirm them. Calls to
+// remove overlap. It reports whether every attempted delete succeeded.
+func handleDeleteAll(results <-chan *scanner.NodeModule, cfg *config.Config, remove func(path string) error) bool {
 	verb := "Deleted"
 	if cfg.DryRun {
 		verb = "Would delete"
 	}
 
+	var mu sync.Mutex // Guards the counters and keeps output lines whole
 	var deleted, skipped, failed int
 	var freed int64
-	for result := range results {
-		if result.IsRisky {
+	handle := func(result *scanner.NodeModule) {
+		var err error
+		if !result.IsRisky && !cfg.DryRun {
+			err = remove(result.Path)
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case result.IsRisky:
 			skipped++
 			fmt.Printf("Skipped %s (risky: %s)\n", format.SafeText(result.Path), result.RiskReason)
-			continue
-		}
-		if !cfg.DryRun {
-			if err := del.Delete(result.Path); err != nil {
-				failed++
-				if !cfg.HideErrors {
-					fmt.Fprintf(os.Stderr, "Error: %s\n", format.SafeText(err.Error()))
-				}
-				continue
+		case err != nil:
+			failed++
+			if !cfg.HideErrors {
+				fmt.Fprintf(os.Stderr, "Error: %s\n", format.SafeText(err.Error()))
 			}
+		default:
+			deleted++
+			freed += result.Size
+			fmt.Printf("%s %s (%s)\n", verb, format.SafeText(result.Path), format.Bytes(result.Size, cfg.SizeUnit, 2))
 		}
-		deleted++
-		freed += result.Size
-		fmt.Printf("%s %s (%s)\n", verb, format.SafeText(result.Path), format.Bytes(result.Size, cfg.SizeUnit, 2))
 	}
+
+	var wg sync.WaitGroup
+	for range deleter.MaxConcurrentDeletes {
+		wg.Go(func() {
+			for result := range results {
+				handle(result)
+			}
+		})
+	}
+	wg.Wait()
 
 	fmt.Printf("%s %d folder(s), %s. %d risky skipped, %d failed.\n",
 		verb, deleted, format.Bytes(freed, cfg.SizeUnit, 2), skipped, failed)
 	return failed == 0
 }
 
-func handleJSONStream(results <-chan *scanner.NodeModule) {
+// handleJSONStream reports whether every result was written. It stops at the
+// first failure, since later writes would most likely fail too.
+func handleJSONStream(results <-chan *scanner.NodeModule) bool {
 	encoder := json.NewEncoder(os.Stdout)
 	for result := range results {
 		if err := encoder.Encode(result); err != nil {
 			fmt.Fprintf(os.Stderr, "JSON encoding error: %v\n", err)
+			return false
 		}
 	}
+	return true
 }
 
 func handleJSON(results <-chan *scanner.NodeModule) {

@@ -61,6 +61,10 @@ func (m Model) handleFilterInput(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
+func (m *Model) matchesFilter(item *ListItem) bool {
+	return strings.Contains(strings.ToLower(item.Module.Path), strings.ToLower(m.filterInput))
+}
+
 func (m *Model) applyFilter() {
 	if m.filterInput == "" {
 		// No filter, show all items
@@ -68,11 +72,8 @@ func (m *Model) applyFilter() {
 	} else {
 		// Apply filter
 		m.filteredItems = make([]*ListItem, 0)
-		filterLower := strings.ToLower(m.filterInput)
-
 		for _, item := range m.items {
-			pathLower := strings.ToLower(item.Module.Path)
-			if strings.Contains(pathLower, filterLower) {
+			if m.matchesFilter(item) {
 				m.filteredItems = append(m.filteredItems, item)
 			}
 		}

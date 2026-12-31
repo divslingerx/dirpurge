@@ -52,8 +52,9 @@ func NewConfig() *Config {
 	}
 }
 
-// GetStartPath returns the starting search path, or "" if a full scan is
-// requested but the home directory is unknown
+// GetStartPath returns the absolute starting search path, or "" if it is
+// unknown. It never returns a relative path, since risk analysis would not see
+// the folders above it.
 func (c *Config) GetStartPath() string {
 	if c.FullScan {
 		home, err := os.UserHomeDir()
@@ -63,15 +64,11 @@ func (c *Config) GetStartPath() string {
 		return home
 	}
 
-	if c.Directory != "" {
-		abs, err := filepath.Abs(c.Directory)
-		if err == nil {
-			return abs
-		}
-		return c.Directory
+	abs, err := filepath.Abs(c.Directory)
+	if err != nil {
+		return ""
 	}
-
-	return "."
+	return abs
 }
 
 // GetRootPaths returns all root paths to scan

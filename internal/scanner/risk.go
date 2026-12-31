@@ -10,7 +10,8 @@ import (
 // Risk rules compare whole path segments, never substrings, so that a project
 // in "knowledge" is not mistaken for the "edge" browser.
 
-// rootDirs are only risky at the top of a filesystem.
+// rootDirs are only risky at the top of a filesystem, along with everything in
+// them.
 var rootDirs = []struct{ prefix, reason string }{
 	{"/applications/", "System application directory"},
 	{"/library/", "System library directory"},
@@ -68,10 +69,11 @@ func (s *Scanner) analyzeRiskResolved(path string) (bool, string) {
 	if risky, reason := s.analyzeRisk(path); risky {
 		return true, reason
 	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
-		return s.analyzeRisk(resolved)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return true, "Location could not be checked"
 	}
-	return false, ""
+	return s.analyzeRisk(resolved)
 }
 
 // analyzeRisk reports whether deleting path could break an application or the
@@ -87,7 +89,8 @@ func (s *Scanner) analyzeRisk(path string) (bool, string) {
 		rooted = "/" + strings.Join(segments[2:], "/")
 	}
 	for _, dir := range rootDirs {
-		if strings.HasPrefix(rooted, dir.prefix) {
+		// The added slash makes the folder itself match too
+		if strings.HasPrefix(rooted+"/", dir.prefix) {
 			return true, dir.reason
 		}
 	}

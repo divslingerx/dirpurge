@@ -92,7 +92,7 @@ The codebase follows a clean architecture pattern with clear separation of conce
 ## Important Implementation Details
 
 - Scanner uses `filepath.WalkDir` for efficient size calculation instead of recursive goroutines
-- Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag). Rules live in `internal/scanner/risk.go` and match whole path segments, never substrings. Both the path as scanned and its symlink-resolved location are checked
+- Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag). Rules live in `internal/scanner/risk.go` and match whole path segments, never substrings. Both the path as scanned and its symlink-resolved location are checked, and a path that cannot be resolved is risky. A target containing a folder that matches `-E` is also risky
 - Delete operations run asynchronously - TUI receives completion/error via Bubble Tea messages
 - JSON output modes (`--json`, `--json-stream`) bypass TUI entirely for scripting/automation
 - Three output modes: Interactive TUI (default), JSON array (buffered), JSON stream (line-by-line)
@@ -117,9 +117,9 @@ The project has comprehensive tests for core functionality:
 - **Config tests** (`internal/config/config_test.go`) - Test exclusion logic, target detection, path resolution
 - **Scanner tests** (`internal/scanner/scanner_test.go`) - Test concurrent scanning, target detection, risk analysis, statistics, nil logger handling
 - **Deleter tests** (`internal/deleter/deleter_test.go`) - Test deletion, dry-run mode, platform-specific behavior
-- **Test utilities** (`internal/scanner/testutil.go`) - Helper functions for creating test file trees and collecting results
+- **Test utilities** (`internal/scanner/testutil_test.go`) - Helper functions for creating test file trees and collecting results
 
-Tests use `t.TempDir()` for safe temporary directory creation and automatic cleanup. Always run tests with `-race` flag to catch concurrency issues since the scanner heavily uses goroutines and channels.
+Tests use `t.TempDir()` for safe temporary directory creation and automatic cleanup. CLI tests run with an empty temporary folder as the home and current directory, so they cannot reach real files. Never scan or delete real system paths in a test: pass them to `analyzeRisk` as strings. Always run tests with `-race` flag to catch concurrency issues since the scanner heavily uses goroutines and channels.
 
 CI (`.github/workflows/ci.yml`) checks formatting, vets and runs the tests with `-race` on Linux, macOS and Windows.
 

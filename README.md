@@ -95,7 +95,8 @@ When running in interactive mode (default), use these keyboard shortcuts:
 - `A` - Deselect all items
 - `d` - Delete all selected items (asks first)
 - `/` - Filter/search results
-- `s` - Cycle sort order (size, path, name, date)
+- `Esc` - Clear the filter
+- `s` - Cycle sort order (size, date, name, path)
 - `o` - Open parent directory in file explorer
 - `e` - Show errors
 - `?` or `h` - Show help screen
@@ -134,20 +135,20 @@ When running in interactive mode (default), use these keyboard shortcuts:
 
 ### Exclude patterns
 
-A folder is excluded if its path contains the pattern, for example `-E important` or `-E client/node_modules`. Matches entirely inside the starting directory's own path are ignored, so `-d ~/work -E work` still scans `~/work`. To exclude by location, use a full path. On Windows, case and slash direction don't matter.
+A folder is excluded if its path contains the pattern, for example `-E important` or `-E client/node_modules`. Matches entirely inside the starting directory's own path are ignored, so `-d ~/work -E work` still scans `~/work`. To exclude by location, use a full path. A target that contains an excluded folder is marked as risky, so it is never deleted without confirmation. On Windows, case and slash direction don't matter.
 
 ### Options
 
 | Flag                     | Description                                               |
 | ------------------------ | --------------------------------------------------------- |
 | `-d, --directory PATH`   | Starting directory (default: current directory)           |
-| `-f, --full`             | Scan from user home directory                             |
+| `-f, --full`             | Scan from user home directory; cannot be used with `-d`   |
 | `-E, --exclude PATTERNS` | Exclude patterns, comma-separated; can be repeated        |
 | `-x, --exclude-hidden`   | Exclude hidden directories from scan                      |
 | `-D, --delete-all`       | Auto-delete found folders; risky ones need confirmation   |
 | `-y`                     | With `-D`, run unattended: no UI, risky folders skipped   |
 | `--dry-run`              | Simulate deletions without actually deleting              |
-| `-c, --bg-color COLOR`   | Highlight color (blue, cyan, magenta, red, white, yellow) |
+| `-c, --bg-color COLOR`   | Highlight color (blue, cyan, green, magenta, red, white, yellow) |
 | `-e, --hide-errors`      | Hide error messages (JSON modes still exit with 1)        |
 | `-gb, --size-unit UNIT`  | Size display unit (auto, mb, gb)                          |
 | `-s, --sort TYPE`        | Sort results by: size, path, name, date (default: size)   |
@@ -156,6 +157,10 @@ A folder is excluded if its path contains the pattern, for example `-E important
 | `--workers N`            | Number of concurrent workers (default: CPU cores × 2)     |
 | `-v, --version`          | Show version information                                  |
 | `-h, --help`             | Show help message                                         |
+
+### Sizes and hard links
+
+Sizes add up every file in a folder. Hard-linked files are counted once per link, so for pnpm projects, whose `node_modules` link into a shared store, deleting a folder can free much less space than shown.
 
 ## Architecture
 

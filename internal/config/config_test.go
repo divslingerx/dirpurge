@@ -204,7 +204,7 @@ func TestGetStartPath(t *testing.T) {
 				Directory: "",
 				FullScan:  false,
 			},
-			wantPath: ".",
+			wantPath: absPath(t, "."),
 		},
 		{
 			name: "explicit directory",
@@ -237,10 +237,7 @@ func TestGetStartPath(t *testing.T) {
 					// Just verify it returns something (HOME or USERPROFILE)
 				}
 			} else if result != tt.wantPath {
-				// Check if it's an absolute path version of wantPath
-				if tt.wantPath != "." && result != tt.wantPath {
-					t.Errorf("GetStartPath() = %q, want %q", result, tt.wantPath)
-				}
+				t.Errorf("GetStartPath() = %q, want %q", result, tt.wantPath)
 			}
 		})
 	}

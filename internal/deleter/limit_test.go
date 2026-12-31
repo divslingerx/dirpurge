@@ -18,13 +18,13 @@ func TestDelete_LimitsConcurrentDeletes(t *testing.T) {
 			finished.Add(1)
 			return nil
 		}
-		const deletes = maxConcurrentDeletes * 3
+		const deletes = MaxConcurrentDeletes * 3
 		for range deletes {
 			go d.Delete("x")
 		}
 		time.Sleep(time.Minute)
-		if peak.Load() > maxConcurrentDeletes {
-			t.Errorf("%d deletes ran at once, want at most %d", peak.Load(), maxConcurrentDeletes)
+		if peak.Load() > MaxConcurrentDeletes {
+			t.Errorf("%d deletes ran at once, want at most %d", peak.Load(), MaxConcurrentDeletes)
 		}
 		if finished.Load() != deletes {
 			t.Errorf("%d deletes finished, want %d", finished.Load(), deletes)

@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/divslingerx/dirpurge/internal/config"
@@ -32,6 +33,10 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		// Windows system names inside a project
 		`C:\Users\u\projects\windows\node_modules`,
 		"/home/u/projects/usr/lib/node_modules",
+		"/home/u/projects/web/bin",
+		"/home/u/projects/web/lib",
+		"/var/www",
+		"/library-app/vendor",
 	}
 	for _, path := range safe {
 		if risky, reason := s.analyzeRisk(path); risky {
@@ -51,22 +56,33 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/mnt/c/Program Files (x86)/x/node_modules": "System application directory",
 		"/mnt/c/Users/u/AppData/npm/node_modules":   "Application data directory",
 		// System directories, at the root or in a home directory
-		"/usr/lib/node_modules":                    "System directory",
-		"/usr/share/nodejs/x/node_modules":         "System directory",
-		"/lib/x/vendor":                            "System directory",
-		"/etc/x/vendor":                            "System directory",
-		"/var/lib/app/node_modules":                "System directory",
-		"/private/etc/x/vendor":                    "System directory",
-		"/System/Library/x/vendor":                 "System directory",
-		`C:\Windows\System32\vendor`:               "System directory",
-		`C:\ProgramData\x\node_modules`:            "System directory",
-		"/mnt/c/Windows/x/vendor":                  "System directory",
-		"/mnt/d/ProgramData/x/vendor":              "System directory",
-		"/opt/vendor":                              "System directory",
-		"/snap/tool/node_modules":                  "Snap package directory",
-		"/home/u/snap/tool/node_modules":           "Snap package directory",
-		"/Users/u/Library/tool/node_modules":       "System library directory",
-		"/data/me/Library/tool/node_modules":       "System library directory",
+		"/usr/lib/node_modules":            "System directory",
+		"/usr/share/nodejs/x/node_modules": "System directory",
+		"/lib/x/vendor":                    "System directory",
+		"/etc/x/vendor":                    "System directory",
+		"/var/lib/app/node_modules":        "System directory",
+		"/private/etc/x/vendor":            "System directory",
+		"/System/Library/x/vendor":         "System directory",
+		`C:\Windows\System32\vendor`:       "System directory",
+		`C:\ProgramData\x\node_modules`:    "System directory",
+		"/mnt/c/Windows/x/vendor":          "System directory",
+		"/mnt/d/ProgramData/x/vendor":      "System directory",
+		"/opt/vendor":                      "System directory",
+		// System directories that are the target themselves
+		"/bin":                               "System directory",
+		"/lib":                               "System directory",
+		"/etc":                               "System directory",
+		"/opt":                               "System directory",
+		"/usr":                               "System directory",
+		"/boot":                              "System directory",
+		"/var/lib":                           "System directory",
+		"/snap":                              "Snap package directory",
+		"/Library":                           "System library directory",
+		"/Volumes/Ext/Library":               "System library directory",
+		"/snap/tool/node_modules":            "Snap package directory",
+		"/home/u/snap/tool/node_modules":     "Snap package directory",
+		"/Users/u/Library/tool/node_modules": "System library directory",
+		"/data/me/Library/tool/node_modules": "System library directory",
 		"/Users/u/Applications/X.app/node_modules": "System application directory",
 		"/Volumes/Ext/Applications/X/node_modules": "System application directory",
 		"/home/u/.local/share/tool/node_modules":   "Local application data",
@@ -85,5 +101,13 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		if got, reason := s.analyzeRisk(path); !got || reason != want {
 			t.Errorf("%s: got (%v, %q), want (true, %q)", path, got, reason, want)
 		}
+	}
+}
+
+func TestAnalyzeRiskResolved_UnresolvablePathIsRisky(t *testing.T) {
+	s := New(Options{Config: config.NewConfig(), Workers: 1})
+	missing := filepath.Join(t.TempDir(), "missing", "vendor")
+	if risky, _ := s.analyzeRiskResolved(missing); !risky {
+		t.Error("a path whose real location is unknown is reported as safe")
 	}
 }

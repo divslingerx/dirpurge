@@ -11,9 +11,11 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/divslingerx/dirpurge/internal/config"
+	"github.com/divslingerx/dirpurge/internal/scanner"
 )
 
 // TestMain lets the test binary act as the real CLI when re-executed by runCLI.
@@ -22,7 +24,32 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(runSandboxed(m))
+}
+
+// runSandboxed runs the tests with an empty temporary folder as both the home
+// and the current directory, so that a bug in choosing where to scan can never
+// make a test delete real files.
+func runSandboxed(m *testing.M) int {
+	original, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	sandbox, err := os.MkdirTemp("", "dirpurge-test-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(sandbox)
+	for _, name := range []string{"HOME", "USERPROFILE"} {
+		if err := os.Setenv(name, sandbox); err != nil {
+			panic(err)
+		}
+	}
+	if err := os.Chdir(sandbox); err != nil {
+		panic(err)
+	}
+	defer os.Chdir(original) // Windows cannot remove the current directory
+	return m.Run()
 }
 
 // runCLI runs the CLI in a subprocess, failing the test if it does not exit.
@@ -91,6 +118,7 @@ func TestCLI_RejectsInvalidArguments(t *testing.T) {
 		"empty target":      {"--json", "-d", dir, ""},
 		"empty list entry":  {"--json", "-d", dir, "vendor,,target"},
 		"path as target":    {"--json", "-d", dir, "app/vendor"},
+		"unknown color":     {"--json", "-d", dir, "--bg-color", "bogus", "vendor"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, _, code := runCLI(t, args...); code != 1 {
@@ -300,4 +328,112 @@ func TestCLI_EscapesControlCharactersInNames(t *testing.T) {
 	if strings.Contains(string(out), "\x1b") || !strings.Contains(string(out), `a\x1b[31m\nb`) {
 		t.Errorf("control characters are not escaped: %q", out)
 	}
+}
+
+// An unset variable in a script, as in -d "$DIR", must not select the current
+// directory.
+func TestCLI_EmptyDirectoryIsRejected(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, ".config/app/vendor")
+	t.Chdir(filepath.Join(dir, ".config/app"))
+	for _, name := range []string{"-d", "--directory"} {
+		out, stderr, code := runCLI(t, "vendor", "--dry-run", "-D", "-y", name, "")
+		if code != 1 || !strings.Contains(stderr, "must not be empty") {
+			t.Errorf("%s: exit %d, stderr %q; want exit 1 with an error", name, code, stderr)
+		}
+		if strings.Contains(string(out), "Would delete") {
+			t.Errorf("%s: scanned the current directory:\n%s", name, out)
+		}
+	}
+}
+
+func TestCLI_FullScanCannotBeCombinedWithDirectory(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	mkdirs(t, home, "app/vendor")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, args := range [][]string{
+		{"vendor", "--dry-run", "-D", "-y", "-d", dir, "-f"},
+		{"--full", "vendor", "--dry-run", "-D", "-y", "--directory", dir},
+	} {
+		out, stderr, code := runCLI(t, args...)
+		if code != 1 || !strings.Contains(stderr, "cannot be combined") {
+			t.Errorf("%v: exit %d, stderr %q; want exit 1 with an error", args, code, stderr)
+		}
+		if strings.Contains(string(out), "Would delete") {
+			t.Errorf("%v: scanned the home directory:\n%s", args, out)
+		}
+	}
+}
+
+func TestCLI_UnattendedDeleteAllKeepsTargetContainingExcluded(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "a/vendor/keep", "b/vendor/other")
+	out, _, _ := runCLI(t, "vendor", "-D", "-y", "-d", dir, "-E", "vendor/keep")
+	if !exists(dir, "a/vendor/keep") {
+		t.Error("deleted an excluded folder inside a target")
+	}
+	if exists(dir, "b/vendor") {
+		t.Error("did not delete the target without an excluded folder")
+	}
+	if !strings.Contains(string(out), "contains an excluded folder") {
+		t.Errorf("output does not explain the skip:\n%s", out)
+	}
+}
+
+func TestCLI_StartingFromFileFails(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code := runCLI(t, "vendor", "--json", "-d", file)
+	if code != 1 || !strings.Contains(stderr, "not a directory") {
+		t.Errorf("exit %d, stderr %q; want exit 1 with an error", code, stderr)
+	}
+}
+
+func TestCLI_JSONWriteFailureSetsExitCode(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "app/vendor")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"--json", "--json-stream"} {
+		full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0) // Every write fails
+		if err != nil {
+			t.Skip("needs /dev/full")
+		}
+		defer full.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "vendor", mode, "-d", dir)
+		cmd.Env = append(os.Environ(), "DIRPURGE_TEST_RUN_MAIN=1")
+		cmd.Stdout = full
+		cmd.Run()
+		if code := cmd.ProcessState.ExitCode(); code != 1 {
+			t.Errorf("%s: exit code = %d, want 1", mode, code)
+		}
+	}
+}
+
+// The delete function is a fake, so nothing is removed.
+func TestHandleDeleteAll_DeletesConcurrently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { // Fake clock, so the sleep is instant
+		const folders = 4
+		results := make(chan *scanner.NodeModule, folders)
+		for range folders {
+			results <- &scanner.NodeModule{Path: "fake"}
+		}
+		close(results)
+
+		start := time.Now()
+		ok := handleDeleteAll(results, config.NewConfig(), func(string) error {
+			time.Sleep(time.Second)
+			return nil
+		})
+		if elapsed := time.Since(start); !ok || elapsed != time.Second {
+			t.Errorf("ok = %v after %v, want true after 1s", ok, elapsed)
+		}
+	})
 }

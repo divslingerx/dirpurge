@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -459,5 +460,55 @@ func TestNames_AreEscaped(t *testing.T) {
 	m, _ = press(m, " ")
 	if strings.Contains(m.View(), "\x1b]0;") {
 		t.Error("confirmation prompt prints raw control characters")
+	}
+}
+
+func TestEsc_ClearsAppliedFilter(t *testing.T) {
+	m := newTestModel()
+	for _, path := range []string{"/a/vendor", "/b/vendor"} {
+		m, _ = update(m, &scanner.NodeModule{Path: path})
+	}
+	m, _ = press(m, "/", "b", "/", "enter")
+	if len(m.filteredItems) != 1 {
+		t.Fatalf("filter shows %d items, want 1", len(m.filteredItems))
+	}
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if len(m.filteredItems) != 2 || m.filterInput != "" {
+		t.Errorf("shows %d items with filter %q, want 2 without a filter", len(m.filteredItems), m.filterInput)
+	}
+	if got := m.filteredItems[m.cursor].Module.Path; got != "/b/vendor" {
+		t.Errorf("cursor moved to %s, want /b/vendor", got)
+	}
+}
+
+func TestResults_StaySortedAndFilteredAsTheyArrive(t *testing.T) {
+	for _, key := range []string{"size", "date", "name", "path"} {
+		for _, filter := range []string{"", "keep"} {
+			m := newTestModel()
+			m.config.SortBy, m.filterInput = key, filter
+			var want []*ListItem
+			for i := range 200 {
+				n := i * 37 % 50 // Out of order, with ties
+				nm := &scanner.NodeModule{
+					Path:         fmt.Sprintf("/%s/%02d", []string{"keep", "drop"}[i%2], n),
+					ParentName:   fmt.Sprintf("%02d", n),
+					Size:         int64(n),
+					LastModified: time.Unix(int64(n), 0),
+				}
+				m, _ = update(m, nm)
+				if strings.Contains(nm.Path, filter) {
+					want = append(want, &ListItem{Module: nm})
+				}
+			}
+			sortBy(want, key)
+			if len(m.items) != 200 || len(m.filteredItems) != len(want) {
+				t.Fatalf("%s/%q: %d items, %d shown; want 200 and %d", key, filter, len(m.items), len(m.filteredItems), len(want))
+			}
+			for i := range want {
+				if m.filteredItems[i].Module != want[i].Module {
+					t.Fatalf("%s/%q: wrong item at row %d", key, filter, i)
+				}
+			}
+		}
 	}
 }

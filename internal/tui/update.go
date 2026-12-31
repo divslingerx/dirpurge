@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"time"
 
@@ -125,6 +126,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.filterInput = ""
 			return m, nil
 
+		case "esc":
+			// Clear an applied filter
+			m.filterInput = ""
+			m.keepCursorOnItem(m.applyFilter)
+			return m, nil
+
 		case "s":
 			// Cycle through sort options
 			sortOptions := []string{"size", "date", "name", "path"}
@@ -183,12 +190,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			Module: msg,
 			State:  StateNormal,
 		}
-		m.items = append(m.items, item)
 		m.totalSize += msg.Size
-		m.keepCursorOnItem(func() {
-			m.sortItems()
-			m.applyFilter()
-		})
+		m.keepCursorOnItem(func() { m.insertItem(item) })
 		if m.config.DeleteAll && !m.quitting {
 			if !msg.IsRisky {
 				return m, tea.Batch(m.waitForResults(), m.deleteItems([]*ListItem{item}))
@@ -260,19 +263,40 @@ func (m *Model) sortItems() {
 
 func sortBy(items []*ListItem, key string) {
 	sort.SliceStable(items, func(i, j int) bool {
-		a, b := items[i].Module, items[j].Module
-		switch key {
-		case "size":
-			return a.Size > b.Size
-		case "name":
-			return a.ParentName < b.ParentName
-		case "path":
-			return a.Path < b.Path
-		case "date":
-			return a.LastModified.After(b.LastModified)
-		}
-		return false
+		return sortsBefore(items[i], items[j], key)
 	})
+}
+
+func sortsBefore(x, y *ListItem, key string) bool {
+	a, b := x.Module, y.Module
+	switch key {
+	case "size":
+		return a.Size > b.Size
+	case "name":
+		return a.ParentName < b.ParentName
+	case "path":
+		return a.Path < b.Path
+	case "date":
+		return a.LastModified.After(b.LastModified)
+	}
+	return false
+}
+
+// insertItem adds a new item at its sorted position, which avoids sorting and
+// filtering the whole list again for every result.
+func (m *Model) insertItem(item *ListItem) {
+	m.items = insertSorted(m.items, item, m.config.SortBy)
+	if m.filterInput == "" {
+		m.filteredItems = m.items
+	} else if m.matchesFilter(item) {
+		m.filteredItems = insertSorted(m.filteredItems, item, m.config.SortBy)
+	}
+}
+
+// insertSorted inserts item into a sorted list, after any items equal to it.
+func insertSorted(items []*ListItem, item *ListItem, key string) []*ListItem {
+	i := sort.Search(len(items), func(i int) bool { return sortsBefore(item, items[i], key) })
+	return slices.Insert(items, i, item)
 }
 
 // deleteItem captures the item itself, because sorting changes list indexes
