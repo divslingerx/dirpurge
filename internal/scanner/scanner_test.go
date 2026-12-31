@@ -580,3 +580,25 @@ func TestScanComplete(t *testing.T) {
 
 	t.Log("Scanner completed successfully with nil logger (JSON mode)")
 }
+
+// Looking up the current directory for every folder made scans very slow, so
+// the start path must be resolved only once.
+func TestScan_ResolvesStartPathOnce(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "work")
+	app := filepath.Join(root, "app")
+	CreateTestDir(t, filepath.Join(app, "vendor"))
+
+	t.Chdir(root)
+	s := New(Options{Workers: 1, Config: &config.Config{
+		Directory:     ".",
+		TargetFolders: []string{"vendor"},
+		Exclude:       []string{"work"}, // Ignored, since it is in the start path
+	}})
+	t.Chdir(t.TempDir())
+	s.processDirectory(app)
+	s.sizeWg.Wait()
+
+	if _, found, _, _ := s.GetStats(); found != 1 {
+		t.Errorf("found %d folders, want 1: the start path was looked up again", found)
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,6 +39,7 @@ type Options struct {
 // Scanner handles concurrent directory scanning
 type Scanner struct {
 	opts         Options
+	excluder     *config.Excluder
 	results      chan *NodeModule
 	workChan     chan string
 	pending      sync.WaitGroup // Directories queued or being processed
@@ -63,6 +63,7 @@ type Scanner struct {
 func New(opts Options) *Scanner {
 	s := &Scanner{
 		opts:         opts,
+		excluder:     opts.Config.NewExcluder(),
 		results:      make(chan *NodeModule, 100),
 		workChan:     make(chan string, 1000),
 		sizeSem:      make(chan struct{}, max(opts.Workers, 1)),
@@ -186,7 +187,7 @@ func (s *Scanner) processDirectory(dirPath string) {
 	s.dirsScanned.Add(1)
 
 	// Check if this path should be excluded
-	if s.opts.Config.ShouldExclude(dirPath) {
+	if s.excluder.ShouldExclude(dirPath) {
 		return
 	}
 
@@ -207,25 +208,15 @@ func (s *Scanner) processDirectory(dirPath string) {
 
 		// Check if this is a target folder
 		if s.opts.Config.IsTargetFolder(name) && entry.IsDir() {
-			if !s.opts.Config.MatchesExclude(fullPath) {
+			if !s.excluder.MatchesExclude(fullPath) {
 				s.handleTargetFolder(fullPath, dirPath)
 			}
 			continue // Don't descend into target folders
 		}
 
-		// Skip hidden directories if configured
-		if s.opts.Config.ExcludeHidden && strings.HasPrefix(name, ".") {
-			continue
-		}
-
-		// Check if path should be excluded
-		if s.opts.Config.ShouldExclude(fullPath) {
-			continue
-		}
-
 		// Add subdirectory to work queue. Symlinks are never followed: IsDir is
 		// false for them.
-		if entry.IsDir() {
+		if entry.IsDir() && !s.excluder.ShouldExclude(fullPath) {
 			s.pending.Add(1)
 			select {
 			case s.workChan <- fullPath:
@@ -326,7 +317,7 @@ func (s *Scanner) calculateSize(path string) (size int64, hasExcluded bool) {
 		}
 
 		if d.IsDir() {
-			hasExcluded = hasExcluded || p != path && s.opts.Config.MatchesExclude(p)
+			hasExcluded = hasExcluded || p != path && s.excluder.MatchesExclude(p)
 		} else {
 			info, err := d.Info()
 			if err != nil {

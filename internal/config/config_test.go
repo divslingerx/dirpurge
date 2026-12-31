@@ -109,7 +109,7 @@ func TestShouldExclude(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := tt.config.ShouldExclude(tt.path)
+			result := tt.config.NewExcluder().ShouldExclude(tt.path)
 			if result != tt.shouldExclude {
 				t.Errorf("ShouldExclude(%q) = %v, want %v", tt.path, result, tt.shouldExclude)
 			}
@@ -350,7 +350,7 @@ func TestScansAllDrives_OnlyForWindowsRoot(t *testing.T) {
 
 func TestShouldExclude_IgnoresHiddenParentsOfStartDirectory(t *testing.T) {
 	start := absPath(t, "/home/u/.work/app")
-	c := &Config{Directory: start, ExcludeHidden: true}
+	c := (&Config{Directory: start, ExcludeHidden: true}).NewExcluder()
 	if c.ShouldExclude(start) || c.ShouldExclude(filepath.Join(start, "src")) {
 		t.Error("excluded a visible directory because the start path is hidden")
 	}
@@ -383,7 +383,7 @@ func TestShouldExclude_MatchesBelowStartDirectory(t *testing.T) {
 	}
 	for _, tt := range tests {
 		c := &Config{Directory: start, Exclude: []string{tt.pattern}}
-		if got := c.ShouldExclude(tt.path); got != tt.want {
+		if got := c.NewExcluder().ShouldExclude(tt.path); got != tt.want {
 			t.Errorf("-E %s: ShouldExclude(%s) = %v, want %v", tt.pattern, tt.path, got, tt.want)
 		}
 	}

@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 )
 
 // Config holds all configuration options for dirpurge
@@ -102,76 +101,6 @@ func getAllWindowsDrives() []string {
 		}
 	}
 	return drives
-}
-
-// ShouldExclude checks if a path should be excluded
-func (c *Config) ShouldExclude(path string) bool {
-	// Check if hidden directory should be excluded
-	if c.ExcludeHidden {
-		// Only look below the start directory: the user chose that path, so
-		// hidden parents of it must not exclude everything
-		hiddenPath := path
-		if rel, err := filepath.Rel(c.GetStartPath(), path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			hiddenPath = rel
-		}
-		parts := strings.Split(filepath.ToSlash(hiddenPath), "/")
-		for _, part := range parts {
-			if strings.HasPrefix(part, ".") && part != "." && part != ".." {
-				return true
-			}
-		}
-	}
-
-	return c.MatchesExclude(path)
-}
-
-// MatchesExclude checks a path against the exclude patterns only. Unlike
-// ShouldExclude it ignores ExcludeHidden, so it also suits target folders,
-// which may be hidden themselves.
-func (c *Config) MatchesExclude(path string) bool {
-	if len(c.Exclude) == 0 {
-		return false
-	}
-	start := c.GetStartPath()
-	for _, pattern := range c.Exclude {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" {
-			continue
-		}
-
-		// Simple pattern matching (can be enhanced with glob patterns)
-		if containsBelow(path, start, pattern, runtime.GOOS) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// containsBelow reports whether path contains pattern. A match that lies
-// entirely inside the start path does not count, since the user chose to scan
-// there, unless the pattern is a full path to it or one of its parents.
-func containsBelow(path, start, pattern, goos string) bool {
-	normalize := func(s string) string {
-		if goos == "windows" {
-			return strings.ToLower(strings.ReplaceAll(s, `\`, "/"))
-		}
-		return s
-	}
-	// End folders with a slash, so that a pattern such as "work/" matches them
-	path = strings.TrimSuffix(normalize(path), "/") + "/"
-	start = strings.TrimSuffix(normalize(start), "/") + "/"
-	pattern = normalize(pattern)
-
-	if !strings.HasPrefix(path, start) {
-		return strings.Contains(path, pattern)
-	}
-	if strings.HasPrefix(start, strings.TrimSuffix(pattern, "/")+"/") {
-		return true
-	}
-	// Search from the first position where a match reaches below start
-	from := max(0, len(start)-len(pattern)+1)
-	return from < len(path) && strings.Contains(path[from:], pattern)
 }
 
 // IsTargetFolder checks if a folder name is a target

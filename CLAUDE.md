@@ -79,7 +79,7 @@ The codebase follows a clean architecture pattern with clear separation of conce
 4. **Config** (`internal/config/config.go`)
    - Centralized configuration management
    - Target folder patterns (user-specified, no defaults)
-   - Exclusion patterns and hidden directory handling. Target folders are checked with `MatchesExclude`, not `ShouldExclude`, so `-x` never hides a target such as `.cache`
+   - Exclusion patterns and hidden directory handling. Target folders are checked with `MatchesExclude`, not `ShouldExclude`, so `-x` never hides a target such as `.cache`. Both are methods of `Excluder` (`exclude.go`), created once per scan because resolving paths for every folder is slow
    - Windows multi-drive support when scanning from root
 
 ### Key Design Patterns

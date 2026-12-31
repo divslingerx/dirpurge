@@ -437,3 +437,46 @@ func TestHandleDeleteAll_DeletesConcurrently(t *testing.T) {
 		}
 	})
 }
+
+// checkKeepsImportant runs an unattended delete with the given extra arguments
+// and checks that only the folder that is not excluded is deleted.
+func checkKeepsImportant(t *testing.T, root string, args ...string) {
+	t.Helper()
+	mkdirs(t, root, "important/vendor", "other/vendor")
+	out, stderr, code := runCLI(t, append([]string{"vendor", "-D", "-y"}, args...)...)
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0\n%s%s", code, out, stderr)
+	}
+	if !exists(root, "important", "vendor") {
+		t.Error("deleted an excluded folder")
+	}
+	if exists(root, "other", "vendor") {
+		t.Error("kept a folder that is not excluded")
+	}
+}
+
+func TestCLI_FullPathExcludeAppliesThroughSymlinks(t *testing.T) {
+	for name, viaLink := range map[string]struct{ start, exclude bool }{
+		"start is a symlink":        {start: true},
+		"exclude is a symlink":      {exclude: true},
+		"trailing slash is allowed": {start: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(root, link); err != nil {
+				t.Skip("cannot create symlinks:", err)
+			}
+			start, exclude := root, filepath.Join(root, "important")
+			if viaLink.start {
+				start = link
+			}
+			if viaLink.exclude {
+				exclude = filepath.Join(link, "important")
+			}
+			if strings.HasPrefix(name, "trailing") {
+				exclude += string(filepath.Separator)
+			}
+			checkKeepsImportant(t, root, "-d", start, "-E", exclude)
+		})
+	}
+}
