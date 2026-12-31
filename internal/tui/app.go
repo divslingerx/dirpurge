@@ -58,28 +58,28 @@ func (i *ListItem) deletable() bool {
 
 // Model represents the TUI state
 type Model struct {
-	scanner      *scanner.Scanner
-	config       *config.Config
-	deleter      *deleter.Deleter
-	results      <-chan *scanner.NodeModule
-	items        []*ListItem
-	filteredItems []*ListItem  // Items after filtering
-	cursor       int
-	scrollOffset int
-	totalSize    int64
-	freedSpace   int64
-	scanning     bool
+	scanner       *scanner.Scanner
+	config        *config.Config
+	deleter       *deleter.Deleter
+	results       <-chan *scanner.NodeModule
+	items         []*ListItem
+	filteredItems []*ListItem // Items after filtering
+	cursor        int
+	scrollOffset  int
+	totalSize     int64
+	freedSpace    int64
+	scanning      bool
 	scanStartTime time.Time
 	scanDuration  time.Duration
-	errors       []string
-	width        int
-	height       int
-	showHelp     bool
-	showErrors   bool
-	quitting     bool // Waiting for running deletes before exiting
+	errors        []string
+	width         int
+	height        int
+	showHelp      bool
+	showErrors    bool
+	quitting      bool // Waiting for running deletes before exiting
 	// Filter state
-	filterMode   bool
-	filterInput  string
+	filterMode  bool
+	filterInput string
 	// Items awaiting delete confirmation; nil when no prompt is open
 	pendingDelete []*ListItem
 }
@@ -408,15 +408,15 @@ func (m Model) View() string {
 	// Optional status line for filter/selection
 	if m.filterInput != "" || selectedCount > 0 {
 		var statusParts []string
-		
+
 		if m.filterInput != "" {
-			filterInfo := fmt.Sprintf("Filter: \"%s\" (%d/%d matches)", 
+			filterInfo := fmt.Sprintf("Filter: \"%s\" (%d/%d matches)",
 				m.filterInput, len(m.filteredItems), len(m.items))
 			statusParts = append(statusParts, lipgloss.NewStyle().
 				Foreground(lipgloss.Color("226")).
 				Render(filterInfo))
 		}
-		
+
 		if selectedCount > 0 {
 			selInfo := fmt.Sprintf("Selected: %d", selectedCount)
 			statusParts = append(statusParts, lipgloss.NewStyle().
@@ -424,11 +424,11 @@ func (m Model) View() string {
 				Bold(true).
 				Render(selInfo))
 		}
-		
+
 		b.WriteString(strings.Join(statusParts, " | "))
 		b.WriteString("\n")
 	}
-	
+
 	// Controls bar
 	var controlsText string
 	if m.quitting {
@@ -440,12 +440,12 @@ func (m Model) View() string {
 	} else {
 		controlsText = " CURSORS for select - SPACE to delete "
 	}
-	
+
 	// Pad controls text to full width
 	if len(controlsText) < m.width {
 		controlsText = controlsText + strings.Repeat(" ", m.width-len(controlsText))
 	}
-	
+
 	controls := lipgloss.NewStyle().
 		Background(lipgloss.Color("226")).
 		Foreground(lipgloss.Color("0")).
@@ -481,13 +481,13 @@ func (m *Model) renderTable() string {
 			lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Render("  • Using -f flag to scan from home directory\n") +
 			lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Render("  • Searching for other folders, e.g. dirpurge \"vendor,.cache\"")
 	}
-	
+
 	if len(m.filteredItems) == 0 && m.filterInput != "" {
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("  No matches found")
 	}
 
 	var b strings.Builder
-	
+
 	// Calculate visible items
 	visibleHeight := m.height - 11 // Account for header and controls
 	if m.scanning {
@@ -506,10 +506,10 @@ func (m *Model) renderTable() string {
 	// Render each item
 	for i := start; i < end; i++ {
 		item := m.filteredItems[i]
-		
+
 		// Format the path
 		displayPath := item.Module.Path
-		
+
 		// Truncate if too long
 		maxPathWidth := m.width - 40 // Reserve space for checkbox, status, time, and size
 		if maxPathWidth < 20 {
@@ -518,13 +518,13 @@ func (m *Model) renderTable() string {
 		if runes := []rune(displayPath); len(runes) > maxPathWidth {
 			displayPath = "..." + string(runes[len(runes)-(maxPathWidth-3):])
 		}
-		
+
 		// Format last modified
 		lastMod := "?"
 		if !item.Module.LastModified.IsZero() {
 			days := int(time.Since(item.Module.LastModified).Hours() / 24)
 			switch days {
-case 0:
+			case 0:
 				lastMod = "today"
 			case 1:
 				lastMod = "1d"
@@ -532,10 +532,10 @@ case 0:
 				lastMod = fmt.Sprintf("%dd", days)
 			}
 		}
-		
+
 		// Format size
 		size := FormatBytes(item.Module.Size, m.config.SizeUnit)
-		
+
 		// Build the row with selection checkbox and status
 		var prefix string
 		if item.Selected {
@@ -545,10 +545,10 @@ case 0:
 		} else {
 			prefix = "[ ] "
 		}
-		
+
 		var statusText string
 		var row string
-		
+
 		switch item.State {
 		case StateDeleting:
 			statusText = lipgloss.NewStyle().
@@ -561,7 +561,7 @@ case 0:
 				Render("[DELETED]")
 			// Format the deleted row with strikethrough
 			pathSection := fmt.Sprintf("%-*s %6s %10s", maxPathWidth-4, displayPath, lastMod, size)
-			row = fmt.Sprintf("%s%s    %s", prefix, statusText, 
+			row = fmt.Sprintf("%s%s    %s", prefix, statusText,
 				lipgloss.NewStyle().
 					Foreground(lipgloss.Color("240")).
 					Strikethrough(true).
@@ -577,7 +577,7 @@ case 0:
 			}
 			row = fmt.Sprintf("%s%-13s%-*s %6s %10s", prefix, statusText, maxPathWidth-4, displayPath, lastMod, size)
 		}
-		
+
 		// Apply cursor highlighting (blue background) only for non-deleted items
 		if i == m.cursor && item.State != StateDeleted {
 			row = m.highlightStyle().Render(row)
@@ -588,13 +588,13 @@ case 0:
 				Render(row)
 		}
 		// StateError and StateDeleting are already styled above
-		
+
 		b.WriteString(row)
 		if i < end-1 {
 			b.WriteString("\n")
 		}
 	}
-	
+
 	return b.String()
 }
 
@@ -602,12 +602,12 @@ func (m *Model) renderProgressBar() string {
 	if m.width < 20 || !m.scanning {
 		return ""
 	}
-	
+
 	barWidth := m.width - 10
 	if barWidth > 60 {
 		barWidth = 60
 	}
-	
+
 	// Animated scanning effect
 	var progress strings.Builder
 	position := int(time.Now().UnixMilli()/100) % barWidth
@@ -618,7 +618,7 @@ func (m *Model) renderProgressBar() string {
 			progress.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("░"))
 		}
 	}
-	
+
 	return progress.String()
 }
 
@@ -644,7 +644,7 @@ KEYBOARD SHORTCUTS:
   ?            Toggle this help
 
 Press ? to return`
-	
+
 	return lipgloss.NewStyle().
 		Padding(2).
 		Foreground(lipgloss.Color("252")).
@@ -713,20 +713,20 @@ func (m *Model) renderFilterInput() string {
 		Foreground(lipgloss.Color("226")).
 		Bold(true).
 		Render("Filter: ")
-	
+
 	input := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("255")).
 		Render(m.filterInput)
-	
+
 	cursor := lipgloss.NewStyle().
 		Background(lipgloss.Color("226")).
 		Foreground(lipgloss.Color("0")).
 		Render(" ")
-	
+
 	hint := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("240")).
 		Render("  (ESC to cancel, ENTER to apply)")
-	
+
 	return prompt + input + cursor + hint
 }
 
@@ -738,7 +738,7 @@ func (m *Model) adjustScroll() {
 	if visibleHeight < 1 {
 		visibleHeight = 1
 	}
-	
+
 	if m.cursor < m.scrollOffset {
 		m.scrollOffset = m.cursor
 	} else if m.cursor >= m.scrollOffset+visibleHeight {
@@ -796,7 +796,7 @@ func (m *Model) keepCursorOnItem(change func()) {
 
 func (m *Model) openInExplorer(path string) {
 	parentDir := filepath.Dir(path)
-	
+
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
@@ -806,7 +806,7 @@ func (m *Model) openInExplorer(path string) {
 	default:
 		cmd = exec.Command("xdg-open", parentDir)
 	}
-	
+
 	go cmd.Run()
 }
 
@@ -825,13 +825,13 @@ func FormatBytes(bytes int64, sizeUnit string) string {
 	if bytes < unit {
 		return fmt.Sprintf("%d B", bytes)
 	}
-	
+
 	div, exp := int64(unit), 0
 	for n := bytes / unit; n >= unit; n /= unit {
 		div *= unit
 		exp++
 	}
-	
+
 	return fmt.Sprintf("%.2f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
@@ -850,7 +850,7 @@ func (m Model) waitForResults() tea.Cmd {
 	return func() tea.Msg {
 		nm, ok := <-m.results
 		if !ok {
-			return nil  // Channel closed, sizes all calculated
+			return nil // Channel closed, sizes all calculated
 		}
 		return nm
 	}
@@ -941,20 +941,20 @@ func (m Model) handleFilterInput(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filterInput = ""
 		m.applyFilter()
 		return m, nil
-		
+
 	case "enter":
 		// Apply filter and exit filter mode
 		m.filterMode = false
 		m.applyFilter()
 		return m, nil
-		
+
 	case "backspace":
 		if runes := []rune(m.filterInput); len(runes) > 0 {
 			m.filterInput = string(runes[:len(runes)-1])
 			m.applyFilter()
 		}
 		return m, nil
-		
+
 	default:
 		// Add character to filter
 		if (key.Type == tea.KeyRunes || key.Type == tea.KeySpace) && !key.Alt {
@@ -973,7 +973,7 @@ func (m *Model) applyFilter() {
 		// Apply filter
 		m.filteredItems = make([]*ListItem, 0)
 		filterLower := strings.ToLower(m.filterInput)
-		
+
 		for _, item := range m.items {
 			pathLower := strings.ToLower(item.Module.Path)
 			if strings.Contains(pathLower, filterLower) {
@@ -981,7 +981,7 @@ func (m *Model) applyFilter() {
 			}
 		}
 	}
-	
+
 	// Reset cursor if it's out of bounds
 	if m.cursor >= len(m.filteredItems) {
 		if len(m.filteredItems) > 0 {
@@ -990,7 +990,7 @@ func (m *Model) applyFilter() {
 			m.cursor = 0
 		}
 	}
-	
+
 	// Reset scroll
 	m.scrollOffset = 0
 }

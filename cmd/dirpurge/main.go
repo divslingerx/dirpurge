@@ -35,7 +35,7 @@ func main() {
 		fmt.Println("Folders marked as risky are only selected, and still need confirmation.")
 		fmt.Println("This may have undesirable effects. Some applications need their node_modules.")
 		fmt.Print("Are you sure? (y/N): ")
-		
+
 		var response string
 		fmt.Scanln(&response)
 		if strings.ToLower(response) != "y" {
@@ -46,8 +46,8 @@ func main() {
 
 	// Create scanner with configuration
 	scannerOpts := scanner.Options{
-		Config:        cfg,
-		Workers:       cfg.Workers,
+		Config:         cfg,
+		Workers:        cfg.Workers,
 		FollowSymlinks: false,
 	}
 
@@ -345,4 +345,3 @@ func handleJSON(results <-chan *scanner.NodeModule) {
 		os.Exit(1)
 	}
 }
-

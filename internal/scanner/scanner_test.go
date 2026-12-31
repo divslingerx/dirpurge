@@ -553,7 +553,7 @@ func TestScanComplete(t *testing.T) {
 	cfg := &config.Config{
 		Directory:     tempDir,
 		TargetFolders: []string{"node_modules"},
-		Workers:       1, // Use single worker for deterministic behavior
+		Workers:       1,    // Use single worker for deterministic behavior
 		JSON:          true, // Use JSON mode - logger will be nil
 	}
 

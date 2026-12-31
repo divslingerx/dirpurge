@@ -10,33 +10,33 @@ import (
 // Config holds all configuration options for dirpurge
 type Config struct {
 	// Search configuration
-	Directory   string   // Starting directory (-d, --directory)
-	FullScan    bool     // Scan from user home (-f, --full)
+	Directory     string   // Starting directory (-d, --directory)
+	FullScan      bool     // Scan from user home (-f, --full)
 	TargetFolders []string // Target folder names (first argument)
-	Exclude     []string // Exclude patterns (-E, --exclude)
-	ExcludeHidden bool   // Exclude hidden directories (-x, --exclude-hidden)
-	
+	Exclude       []string // Exclude patterns (-E, --exclude)
+	ExcludeHidden bool     // Exclude hidden directories (-x, --exclude-hidden)
+
 	// Behavior options
-	DeleteAll   bool   // Auto-delete all found folders (-D, --delete-all)
-	YesDelete   bool   // Skip delete-all warning (-y)
-	DryRun      bool   // Simulate deletions (--dry-run)
-	
+	DeleteAll bool // Auto-delete all found folders (-D, --delete-all)
+	YesDelete bool // Skip delete-all warning (-y)
+	DryRun    bool // Simulate deletions (--dry-run)
+
 	// Display options
-	BgColor     string // Highlight color (-c, --bg-color)
-	HideErrors  bool   // Hide errors (-e, --hide-errors)
-	SizeUnit    string // Size display unit (-gb, --size-unit)
-	SortBy      string // Sort results by (-s, --sort)
-	
+	BgColor    string // Highlight color (-c, --bg-color)
+	HideErrors bool   // Hide errors (-e, --hide-errors)
+	SizeUnit   string // Size display unit (-gb, --size-unit)
+	SortBy     string // Sort results by (-s, --sort)
+
 	// Output format
-	JSON        bool   // JSON output (--json)
-	JSONStream  bool   // JSON stream output (--json-stream)
-	
+	JSON       bool // JSON output (--json)
+	JSONStream bool // JSON stream output (--json-stream)
+
 	// Misc options
-	Version     bool   // Show version (-v, --version)
-	Help        bool   // Show help (-h, --help)
+	Version bool // Show version (-v, --version)
+	Help    bool // Show help (-h, --help)
 
 	// Performance options
-	Workers     int    // Number of concurrent workers
+	Workers int // Number of concurrent workers
 }
 
 // NewConfig creates a config with default values
@@ -60,7 +60,7 @@ func (c *Config) GetStartPath() string {
 		}
 		return os.Getenv("HOME")
 	}
-	
+
 	if c.Directory != "" {
 		abs, err := filepath.Abs(c.Directory)
 		if err == nil {
@@ -68,19 +68,19 @@ func (c *Config) GetStartPath() string {
 		}
 		return c.Directory
 	}
-	
+
 	return "."
 }
 
 // GetRootPaths returns all root paths to scan
 func (c *Config) GetRootPaths() []string {
 	startPath := c.GetStartPath()
-	
+
 	// On Windows, if scanning from root, scan all drives
 	if c.scansAllDrives(runtime.GOOS) {
 		return getAllWindowsDrives()
 	}
-	
+
 	return []string{startPath}
 }
 
@@ -119,20 +119,20 @@ func (c *Config) ShouldExclude(path string) bool {
 			}
 		}
 	}
-	
+
 	// Check exclude patterns
 	for _, pattern := range c.Exclude {
 		pattern = strings.TrimSpace(pattern)
 		if pattern == "" {
 			continue
 		}
-		
+
 		// Simple pattern matching (can be enhanced with glob patterns)
 		if strings.Contains(path, pattern) {
 			return true
 		}
 	}
-	
+
 	return false
 }
 
@@ -152,7 +152,7 @@ func (c *Config) ValidateBgColor() string {
 		"blue": true, "cyan": true, "magenta": true,
 		"red": true, "white": true, "yellow": true, "green": true,
 	}
-	
+
 	if !validColors[c.BgColor] {
 		return "blue" // default
 	}

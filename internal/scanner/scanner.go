@@ -22,8 +22,8 @@ type NodeModule struct {
 	IsRisky      bool      `json:"isRisky"`
 	RiskReason   string    `json:"riskReason,omitempty"`
 	ParentName   string    `json:"parentName"`
-	ProjectName  string    `json:"projectName,omitempty"`  // From package.json
-	Version      string    `json:"version,omitempty"`      // From package.json
+	ProjectName  string    `json:"projectName,omitempty"` // From package.json
+	Version      string    `json:"version,omitempty"`     // From package.json
 }
 
 // Options configures the scanner behavior
@@ -35,24 +35,24 @@ type Options struct {
 
 // Scanner handles concurrent directory scanning
 type Scanner struct {
-	opts     Options
-	results  chan *NodeModule
-	workChan chan string
-	pending  sync.WaitGroup  // Directories queued or being processed
-	sizeWg   sync.WaitGroup  // Separate WaitGroup for size calculations
-	sizeSem  chan struct{}   // Limits concurrent size calculations
-	stopped  atomic.Bool
-	done     chan struct{}   // Closed by Stop
-	stopOnce sync.Once
-	errors   []error
-	errorMu  sync.Mutex
-	scanComplete chan bool  // Signal when directory scanning is done
+	opts         Options
+	results      chan *NodeModule
+	workChan     chan string
+	pending      sync.WaitGroup // Directories queued or being processed
+	sizeWg       sync.WaitGroup // Separate WaitGroup for size calculations
+	sizeSem      chan struct{}  // Limits concurrent size calculations
+	stopped      atomic.Bool
+	done         chan struct{} // Closed by Stop
+	stopOnce     sync.Once
+	errors       []error
+	errorMu      sync.Mutex
+	scanComplete chan bool // Signal when directory scanning is done
 
 	// Statistics
-	dirsScanned   atomic.Uint64
-	modulesFound  atomic.Uint64
-	totalSize     atomic.Int64
-	startTime     time.Time
+	dirsScanned  atomic.Uint64
+	modulesFound atomic.Uint64
+	totalSize    atomic.Int64
+	startTime    time.Time
 }
 
 // New creates a new scanner instance
@@ -118,10 +118,10 @@ func (s *Scanner) Stop() {
 
 // GetStats returns current scanning statistics
 func (s *Scanner) GetStats() (dirsScanned, modulesFound uint64, totalSize int64, duration time.Duration) {
-	return s.dirsScanned.Load(), 
-		   s.modulesFound.Load(), 
-		   s.totalSize.Load(),
-		   time.Since(s.startTime)
+	return s.dirsScanned.Load(),
+		s.modulesFound.Load(),
+		s.totalSize.Load(),
+		time.Since(s.startTime)
 }
 
 // GetScanComplete returns a channel that signals when directory scanning is done
@@ -145,7 +145,7 @@ func (s *Scanner) addError(err error) {
 func (s *Scanner) scanRoot(root string) {
 	// Normalize path
 	root = filepath.Clean(root)
-	
+
 	// Check if path exists and is readable
 	info, err := os.Stat(root)
 	if err != nil {
@@ -274,18 +274,18 @@ func (s *Scanner) handleTargetFolder(path string, parentPath string) {
 
 	// Analyze risk
 	nm.IsRisky, nm.RiskReason = s.analyzeRisk(path)
-	
+
 	// Calculate size in background
 	s.sizeWg.Add(1)
 	go func() {
 		defer s.sizeWg.Done()
-		
+
 		s.sizeSem <- struct{}{}
 		nm.Size = s.calculateSize(path)
 		<-s.sizeSem
-		
+
 		s.totalSize.Add(nm.Size)
-		
+
 		// Wait for the consumer however slow it is, unless the scan is stopped
 		select {
 		case s.results <- nm:
