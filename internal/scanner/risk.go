@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -13,10 +14,22 @@ import (
 var rootDirs = []struct{ prefix, reason string }{
 	{"/applications/", "System application directory"},
 	{"/library/", "System library directory"},
-	{"/usr/local/", "System directory"},
+	{"/system/", "System directory"},
+	{"/usr/", "System directory"},
 	{"/opt/", "System directory"},
+	{"/etc/", "System directory"},
+	{"/private/etc/", "System directory"}, // Where /etc points on macOS
+	{"/var/lib/", "System directory"},     // Not all of /var: /var/www holds projects
+	{"/bin/", "System directory"},
+	{"/sbin/", "System directory"},
+	{"/lib/", "System directory"},
+	{"/lib64/", "System directory"},
+	{"/boot/", "System directory"},
 	{"/snap/", "Snap package directory"},
 }
+
+// driveDirs are only risky at the top of a Windows drive.
+var driveDirs = toSet("windows", "programdata")
 
 // homeDirs are only risky directly inside a home directory.
 var homeDirs = map[string]string{
@@ -49,6 +62,18 @@ var projectCaches = toSet(
 
 var versionSuffix = regexp.MustCompile(`[ _-]*v?[0-9][0-9.]*$`)
 
+// analyzeRiskResolved also analyzes the real location of path, since a scan can
+// start from a symlink that hides it.
+func (s *Scanner) analyzeRiskResolved(path string) (bool, string) {
+	if risky, reason := s.analyzeRisk(path); risky {
+		return true, reason
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+		return s.analyzeRisk(resolved)
+	}
+	return false, ""
+}
+
 // analyzeRisk reports whether deleting path could break an application or the
 // system, and why.
 func (s *Scanner) analyzeRisk(path string) (bool, string) {
@@ -65,6 +90,9 @@ func (s *Scanner) analyzeRisk(path string) (bool, string) {
 		if strings.HasPrefix(rooted, dir.prefix) {
 			return true, dir.reason
 		}
+	}
+	if below := segmentsBelowDrive(segments); len(below) > 0 && driveDirs[below[0]] {
+		return true, "System directory"
 	}
 	if len(home) > 0 {
 		if reason, ok := homeDirs[home[0]]; ok {
@@ -106,6 +134,18 @@ func (s *Scanner) analyzeRisk(path string) (bool, string) {
 	}
 
 	return false, ""
+}
+
+// segmentsBelowDrive returns the segments after a Windows drive, either C:\ or
+// /mnt/c in WSL, or nil if path is not on one.
+func segmentsBelowDrive(segments []string) []string {
+	if strings.HasSuffix(segments[0], ":") {
+		return segments[1:]
+	}
+	if len(segments) > 1 && segments[0] == "mnt" && len(segments[1]) == 1 {
+		return segments[2:]
+	}
+	return nil
 }
 
 // segmentsBelowHome returns the segments after a home directory, or nil if

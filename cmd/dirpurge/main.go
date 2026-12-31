@@ -5,11 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/divslingerx/dirpurge/internal/config"
 	"github.com/divslingerx/dirpurge/internal/deleter"
+	"github.com/divslingerx/dirpurge/internal/format"
 	"github.com/divslingerx/dirpurge/internal/scanner"
 	"github.com/divslingerx/dirpurge/internal/tui"
 )
@@ -46,9 +48,8 @@ func main() {
 
 	// Create scanner with configuration
 	scannerOpts := scanner.Options{
-		Config:         cfg,
-		Workers:        cfg.Workers,
-		FollowSymlinks: false,
+		Config:  cfg,
+		Workers: cfg.Workers,
 	}
 
 	s := scanner.New(scannerOpts)
@@ -90,8 +91,17 @@ func parseFlags() *config.Config {
 	flag.BoolVar(&cfg.FullScan, "f", false, "")
 	flag.BoolVar(&cfg.FullScan, "full", false, "Start searching from user home directory")
 
-	excludeStr := flag.String("E", "", "")
-	excludeStrLong := flag.String("exclude", "", "Exclude directories from search (comma-separated)")
+	// Both forms add to one list, so no exclusion is ever dropped
+	addExcludes := func(value string) error {
+		for _, pattern := range strings.Split(value, ",") {
+			if pattern = strings.TrimSpace(pattern); pattern != "" {
+				cfg.Exclude = append(cfg.Exclude, pattern)
+			}
+		}
+		return nil
+	}
+	flag.Func("E", "", addExcludes)
+	flag.Func("exclude", "Exclude directories from search (comma-separated, repeatable)", addExcludes)
 
 	flag.BoolVar(&cfg.ExcludeHidden, "x", false, "")
 	flag.BoolVar(&cfg.ExcludeHidden, "exclude-hidden", false, "Exclude hidden directories from search")
@@ -154,7 +164,12 @@ func parseFlags() *config.Config {
 		targets := args[0]
 		cfg.TargetFolders = strings.Split(targets, ",")
 		for i := range cfg.TargetFolders {
-			cfg.TargetFolders[i] = strings.TrimSpace(cfg.TargetFolders[i])
+			target := strings.TrimSpace(cfg.TargetFolders[i])
+			if target == "" || strings.ContainsRune(target, '/') || strings.ContainsRune(target, filepath.Separator) {
+				fmt.Fprintf(os.Stderr, "Error: invalid target %q: targets must be folder names, not empty or paths\n", target)
+				os.Exit(1)
+			}
+			cfg.TargetFolders[i] = target
 		}
 	}
 
@@ -173,16 +188,9 @@ func parseFlags() *config.Config {
 		os.Exit(1)
 	}
 
-	// Process exclude patterns
-	excludes := *excludeStr
-	if excludes == "" {
-		excludes = *excludeStrLong
-	}
-	if excludes != "" {
-		cfg.Exclude = strings.Split(excludes, ",")
-		for i := range cfg.Exclude {
-			cfg.Exclude[i] = strings.TrimSpace(cfg.Exclude[i])
-		}
+	if !cfg.Help && !cfg.Version && cfg.GetStartPath() == "" {
+		fmt.Fprintln(os.Stderr, "Error: --full needs a home directory, but none is set")
+		os.Exit(1)
 	}
 
 	return cfg
@@ -218,7 +226,7 @@ func printErrors(s *scanner.Scanner, hide bool) bool {
 	errs := s.GetErrors()
 	if !hide {
 		for _, err := range errs {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Error: %s\n", format.SafeText(err.Error()))
 		}
 	}
 	return len(errs) > 0
@@ -252,7 +260,7 @@ CONTROLS (Interactive Mode):
 OPTIONS:
   -d, --directory PATH         Starting directory (default: current)
   -f, --full                   Scan from user home directory
-  -E, --exclude PATTERNS       Exclude patterns (comma-separated)
+  -E, --exclude PATTERNS       Exclude patterns (comma-separated, repeatable)
   -x, --exclude-hidden         Exclude hidden directories
 
   -D, --delete-all             Auto-delete found folders (risky ones need confirmation)
@@ -301,25 +309,25 @@ func handleDeleteAll(results <-chan *scanner.NodeModule, cfg *config.Config) boo
 	for result := range results {
 		if result.IsRisky {
 			skipped++
-			fmt.Printf("Skipped %s (risky: %s)\n", result.Path, result.RiskReason)
+			fmt.Printf("Skipped %s (risky: %s)\n", format.SafeText(result.Path), result.RiskReason)
 			continue
 		}
 		if !cfg.DryRun {
 			if err := del.Delete(result.Path); err != nil {
 				failed++
 				if !cfg.HideErrors {
-					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+					fmt.Fprintf(os.Stderr, "Error: %s\n", format.SafeText(err.Error()))
 				}
 				continue
 			}
 		}
 		deleted++
 		freed += result.Size
-		fmt.Printf("%s %s (%s)\n", verb, result.Path, tui.FormatBytes(result.Size, cfg.SizeUnit))
+		fmt.Printf("%s %s (%s)\n", verb, format.SafeText(result.Path), format.Bytes(result.Size, cfg.SizeUnit, 2))
 	}
 
 	fmt.Printf("%s %d folder(s), %s. %d risky skipped, %d failed.\n",
-		verb, deleted, tui.FormatBytes(freed, cfg.SizeUnit), skipped, failed)
+		verb, deleted, format.Bytes(freed, cfg.SizeUnit, 2), skipped, failed)
 	return failed == 0
 }
 

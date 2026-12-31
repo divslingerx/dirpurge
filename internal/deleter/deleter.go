@@ -9,17 +9,24 @@ import (
 const (
 	deleteAttempts = 3
 	retryDelay     = 100 * time.Millisecond
+
+	// maxConcurrentDeletes keeps large batches from overloading the disk
+	maxConcurrentDeletes = 8
 )
 
 // Deleter handles safe deletion of directories
 type Deleter struct {
 	dryRun bool
+	remove func(path string) error
+	slots  chan struct{} // Limits concurrent deletes
 }
 
 // New creates a new deleter instance
 func New(dryRun bool) *Deleter {
 	return &Deleter{
 		dryRun: dryRun,
+		remove: os.RemoveAll,
+		slots:  make(chan struct{}, maxConcurrentDeletes),
 	}
 }
 
@@ -32,6 +39,9 @@ func (d *Deleter) Delete(path string) error {
 		return nil
 	}
 
+	d.slots <- struct{}{}
+	defer func() { <-d.slots }()
+
 	// Retry briefly, since another process may hold a file open for a moment.
 	// Never fall back to a shell command: cmd.exe would interpret characters
 	// such as & in the path.
@@ -40,7 +50,7 @@ func (d *Deleter) Delete(path string) error {
 		if attempt > 0 {
 			time.Sleep(retryDelay)
 		}
-		if err = os.RemoveAll(path); err == nil {
+		if err = d.remove(path); err == nil {
 			return nil
 		}
 	}

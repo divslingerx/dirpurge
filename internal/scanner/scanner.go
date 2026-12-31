@@ -2,7 +2,7 @@ package scanner
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/divslingerx/dirpurge/internal/config"
+	"github.com/divslingerx/dirpurge/internal/format"
 )
 
 // NodeModule represents a found node_modules directory
@@ -28,9 +29,8 @@ type NodeModule struct {
 
 // Options configures the scanner behavior
 type Options struct {
-	Config         *config.Config
-	Workers        int
-	FollowSymlinks bool
+	Config  *config.Config
+	Workers int
 }
 
 // Scanner handles concurrent directory scanning
@@ -202,7 +202,9 @@ func (s *Scanner) processDirectory(dirPath string) {
 
 		// Check if this is a target folder
 		if s.opts.Config.IsTargetFolder(name) && entry.IsDir() {
-			s.handleTargetFolder(fullPath, dirPath)
+			if !s.opts.Config.MatchesExclude(fullPath) {
+				s.handleTargetFolder(fullPath, dirPath)
+			}
 			continue // Don't descend into target folders
 		}
 
@@ -216,12 +218,8 @@ func (s *Scanner) processDirectory(dirPath string) {
 			continue
 		}
 
-		// Skip symlinks unless configured to follow
-		if entry.Type()&fs.ModeSymlink != 0 && !s.opts.FollowSymlinks {
-			continue
-		}
-
-		// Add subdirectory to work queue
+		// Add subdirectory to work queue. Symlinks are never followed: IsDir is
+		// false for them.
 		if entry.IsDir() {
 			s.pending.Add(1)
 			select {
@@ -273,7 +271,7 @@ func (s *Scanner) handleTargetFolder(path string, parentPath string) {
 	}
 
 	// Analyze risk
-	nm.IsRisky, nm.RiskReason = s.analyzeRisk(path)
+	nm.IsRisky, nm.RiskReason = s.analyzeRiskResolved(path)
 
 	// Calculate size in background
 	s.sizeWg.Add(1)
@@ -298,9 +296,11 @@ func (s *Scanner) calculateSize(path string) int64 {
 	var size int64
 
 	// Use efficient WalkDir - much faster than recursive goroutines
-	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+	// The callback never returns an error, so neither does WalkDir
+	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil // Skip errors, continue walking
+			s.addSizeError(err)
+			return nil // Continue walking
 		}
 
 		if s.stopped.Load() {
@@ -308,21 +308,27 @@ func (s *Scanner) calculateSize(path string) int64 {
 		}
 
 		if !d.IsDir() {
-			if info, err := d.Info(); err == nil {
-				size += info.Size()
+			info, err := d.Info()
+			if err != nil {
+				s.addSizeError(err)
+				return nil
 			}
+			size += info.Size()
 		}
 
 		return nil
 	})
 
-	// Silently ignore errors during size calculation
-	_ = err
-
 	return size
 }
 
-// Removed sizeWorker - using simpler goroutine-per-item with efficient calculateSize
+// addSizeError records a file whose size is missing from the total. Files that
+// were removed during the scan take up no space, so they are not errors.
+func (s *Scanner) addSizeError(err error) {
+	if !errors.Is(err, fs.ErrNotExist) {
+		s.addError(err)
+	}
+}
 
 // MarshalJSON implements custom JSON marshaling
 func (nm *NodeModule) MarshalJSON() ([]byte, error) {
@@ -331,20 +337,7 @@ func (nm *NodeModule) MarshalJSON() ([]byte, error) {
 		SizeHuman string `json:"sizeHuman"`
 		*Alias
 	}{
-		SizeHuman: formatSize(nm.Size),
+		SizeHuman: format.Bytes(nm.Size, "auto", 1),
 		Alias:     (*Alias)(nm),
 	})
-}
-
-func formatSize(size int64) string {
-	const unit = 1024
-	if size < unit {
-		return fmt.Sprintf("%d B", size)
-	}
-	div, exp := int64(unit), 0
-	for n := size / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(size)/float64(div), "KMGTPE"[exp])
 }

@@ -30,7 +30,11 @@ func runCLI(t *testing.T, args ...string) (stdout []byte, stderr string, exitCod
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], args...)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Env = append(os.Environ(), "DIRPURGE_TEST_RUN_MAIN=1")
 	var errOut strings.Builder
 	cmd.Stderr = &errOut
@@ -84,6 +88,9 @@ func TestCLI_RejectsInvalidArguments(t *testing.T) {
 		"delete-all stream": {"--json-stream", "-d", dir, "-D", "-y", "vendor"},
 		"unknown sort":      {"--json", "-d", dir, "--sort", "bogus", "vendor"},
 		"unknown size unit": {"--json", "-d", dir, "--size-unit", "bogus", "vendor"},
+		"empty target":      {"--json", "-d", dir, ""},
+		"empty list entry":  {"--json", "-d", dir, "vendor,,target"},
+		"path as target":    {"--json", "-d", dir, "app/vendor"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, _, code := runCLI(t, args...); code != 1 {
@@ -217,5 +224,80 @@ func TestCLI_UnattendedDeleteAllReportsFailure(t *testing.T) {
 	}
 	if exists(dir, "ok/vendor") || !strings.Contains(string(out), "1 failed") {
 		t.Errorf("did not continue past the failure:\n%s", out)
+	}
+}
+
+func TestParseFlags_CombinesEveryExclude(t *testing.T) {
+	cfg := parse(t, "vendor", "-E", "a, b", "--exclude", "c", "-E", "d")
+	if want := []string{"a", "b", "c", "d"}; !reflect.DeepEqual(cfg.Exclude, want) {
+		t.Errorf("Exclude = %v, want %v", cfg.Exclude, want)
+	}
+}
+
+func TestCLI_UnattendedDeleteAllKeepsExcludedTarget(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "keep/vendor", "purge/vendor")
+	runCLI(t, "vendor", "-D", "-y", "-d", dir, "-E", "keep/vendor")
+	if !exists(dir, "keep/vendor") {
+		t.Error("deleted an excluded folder")
+	}
+	if exists(dir, "purge/vendor") {
+		t.Error("did not delete the folder that was not excluded")
+	}
+}
+
+func TestCLI_FullScanWithoutHomeFails(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "app/vendor")
+	t.Chdir(dir)
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	_, stderr, code := runCLI(t, "vendor", "-f", "-D", "-y")
+	if !exists(dir, "app/vendor") {
+		t.Error("deleted a folder in the current directory")
+	}
+	if code != 1 || stderr == "" {
+		t.Errorf("exit %d, stderr %q; want exit 1 with an error", code, stderr)
+	}
+}
+
+func TestCLI_SymlinkedStartKeepsRiskyFolder(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "steam/app/vendor")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(filepath.Join(dir, "steam"), link); err != nil {
+		t.Skipf("cannot create symlinks: %v", err)
+	}
+	runCLI(t, "vendor", "-D", "-y", "-d", link)
+	if !exists(dir, "steam/app/vendor") {
+		t.Error("deleted a risky folder reached through a symlink")
+	}
+}
+
+func TestCLI_ReportsUnreadableFilesInSize(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs enforced directory permissions")
+	}
+	dir := t.TempDir()
+	mkdirs(t, dir, "app/vendor/locked")
+	locked := filepath.Join(dir, "app/vendor/locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	if _, stderr, code := runCLI(t, "vendor", "--json", "-d", dir); code != 1 || !strings.Contains(stderr, locked) {
+		t.Errorf("exit %d, stderr %q; want exit 1 naming the unreadable folder", code, stderr)
+	}
+}
+
+func TestCLI_EscapesControlCharactersInNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("names cannot contain control characters")
+	}
+	dir := t.TempDir()
+	mkdirs(t, dir, "a\x1b[31m\nb/vendor")
+	out, _, _ := runCLI(t, "vendor", "-D", "-y", "--dry-run", "-d", dir)
+	if strings.Contains(string(out), "\x1b") || !strings.Contains(string(out), `a\x1b[31m\nb`) {
+		t.Errorf("control characters are not escaped: %q", out)
 	}
 }

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -269,6 +270,7 @@ func scannerWithError(t *testing.T, cfg *config.Config) *scanner.Scanner {
 
 func TestErrors_AreCountedAndShownOnRequest(t *testing.T) {
 	m := newTestModel()
+	m.width = 1000 // Do not truncate long temp paths
 	m.scanner = scannerWithError(t, m.config)
 	m, _ = update(m, deletedMsg{item: &ListItem{Module: &scanner.NodeModule{Path: "/x/vendor"}}, err: os.ErrPermission})
 
@@ -415,5 +417,47 @@ func TestQuit_StartsNoNewDeletesWhileFinishing(t *testing.T) {
 func TestQuit_IsImmediateWhenNothingIsDeleting(t *testing.T) {
 	if _, cmd := press(newTestModel(), "q"); !isQuit(cmd) {
 		t.Error("q did not quit")
+	}
+}
+
+func TestScroll_KeepsRowWhenNewResultArrives(t *testing.T) {
+	m := newTestModel()
+	for i := range 100 {
+		m, _ = update(m, &scanner.NodeModule{Path: fmt.Sprintf("/p%d", i), Size: int64(1000 - i)})
+	}
+	for range 60 {
+		m, _ = press(m, "j")
+	}
+	for range 5 {
+		m, _ = press(m, "k") // Move off the bottom row
+	}
+	row := m.cursor - m.scrollOffset
+
+	m, _ = update(m, &scanner.NodeModule{Path: "/new", Size: 5000})
+	if got := m.cursor - m.scrollOffset; got != row {
+		t.Errorf("cursor moved from screen row %d to %d", row, got)
+	}
+}
+
+func TestFilter_KeepsCursorVisible(t *testing.T) {
+	m := newTestModel()
+	for i := range 100 {
+		m, _ = update(m, &scanner.NodeModule{Path: fmt.Sprintf("/p%d", i), Size: int64(1000 - i)})
+	}
+	m, _ = press(m, "G", "/", "p")
+	if m.cursor-m.scrollOffset >= m.height {
+		t.Errorf("cursor %d is off screen at scroll offset %d", m.cursor, m.scrollOffset)
+	}
+}
+
+func TestNames_AreEscaped(t *testing.T) {
+	m := newTestModel()
+	m, _ = update(m, &scanner.NodeModule{Path: "/a\x1b]0;x/vendor", Size: 1, IsRisky: true})
+	if strings.Contains(m.View(), "\x1b]0;") {
+		t.Error("list prints raw control characters")
+	}
+	m, _ = press(m, " ")
+	if strings.Contains(m.View(), "\x1b]0;") {
+		t.Error("confirmation prompt prints raw control characters")
 	}
 }

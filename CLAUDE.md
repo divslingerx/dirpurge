@@ -63,7 +63,7 @@ The codebase follows a clean architecture pattern with clear separation of conce
    - Stream results through channels for memory efficiency
    - Two-phase processing: scanning completes first, size calculations continue in background
 
-2. **TUI** (`internal/tui/app.go`)
+2. **TUI** (`internal/tui/`: `app.go` model, `update.go` input and messages, `view.go` rendering, `filter.go`)
    - Built with Bubble Tea framework (event-driven Model-View-Update pattern)
    - Non-blocking result consumption from scanner via channels
    - Real-time updates during scanning with tickCmd for continuous refresh
@@ -73,12 +73,13 @@ The codebase follows a clean architecture pattern with clear separation of conce
 3. **Deleter** (`internal/deleter/deleter.go`)
    - Same deletion strategy on all platforms
    - Uses `os.RemoveAll` with brief retries; never shells out, since `cmd.exe` would interpret characters in paths
+   - Limits how many deletes run at once
    - Dry-run mode simulates deletion with artificial delays
 
 4. **Config** (`internal/config/config.go`)
    - Centralized configuration management
    - Target folder patterns (user-specified, no defaults)
-   - Exclusion patterns and hidden directory handling
+   - Exclusion patterns and hidden directory handling. Target folders are checked with `MatchesExclude`, not `ShouldExclude`, so `-x` never hides a target such as `.cache`
    - Windows multi-drive support when scanning from root
 
 ### Key Design Patterns
@@ -91,11 +92,11 @@ The codebase follows a clean architecture pattern with clear separation of conce
 ## Important Implementation Details
 
 - Scanner uses `filepath.WalkDir` for efficient size calculation instead of recursive goroutines
-- Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag). Rules live in `internal/scanner/risk.go` and match whole path segments, never substrings
+- Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag). Rules live in `internal/scanner/risk.go` and match whole path segments, never substrings. Both the path as scanned and its symlink-resolved location are checked
 - Delete operations run asynchronously - TUI receives completion/error via Bubble Tea messages
 - JSON output modes (`--json`, `--json-stream`) bypass TUI entirely for scripting/automation
 - Three output modes: Interactive TUI (default), JSON array (buffered), JSON stream (line-by-line)
-- **Error reporting in JSON mode**: Scan errors are written to stderr (not included in JSON stdout), and exit code is 1 if any errors occurred. `--hide-errors` silences the messages but keeps the exit code
+- **Error reporting in JSON mode**: Scan errors, including files whose size could not be read, are written to stderr (not included in JSON stdout), and exit code is 1 if any errors occurred. `--hide-errors` silences the messages but keeps the exit code
 
 ## Module Structure
 
@@ -106,6 +107,7 @@ internal/
   tui/                 - Interactive terminal UI (Bubble Tea)
   config/              - Configuration and settings
   deleter/             - Safe deletion with status tracking
+  format/              - Size formatting and escaping of untrusted names for the terminal
 ```
 
 ## Testing Strategy
@@ -119,8 +121,11 @@ The project has comprehensive tests for core functionality:
 
 Tests use `t.TempDir()` for safe temporary directory creation and automatic cleanup. Always run tests with `-race` flag to catch concurrency issues since the scanner heavily uses goroutines and channels.
 
+CI (`.github/workflows/ci.yml`) checks formatting, vets and runs the tests with `-race` on Linux, macOS and Windows.
+
 ## Key Considerations
 
+- Pass folder names and errors through `format.SafeText` before printing them: names can contain terminal escape codes
 - The scanner must never block the TUI - results stream continuously via channels
 - Size calculations are expensive and run in separate goroutines to avoid blocking discovery
 - All file I/O errors are collected but don't stop the scan (fail-safe design)

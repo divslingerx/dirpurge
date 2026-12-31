@@ -26,6 +26,12 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/home/u/projects/web/.cache",
 		"/home/u/projects/web/.next",
 		`C:\Users\u\projects\web\.turbo`,
+		// Places that often hold deployed projects
+		"/var/www/site/vendor",
+		"/srv/app/node_modules",
+		// Windows system names inside a project
+		`C:\Users\u\projects\windows\node_modules`,
+		"/home/u/projects/usr/lib/node_modules",
 	}
 	for _, path := range safe {
 		if risky, reason := s.analyzeRisk(path); risky {
@@ -45,6 +51,17 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/mnt/c/Program Files (x86)/x/node_modules": "System application directory",
 		"/mnt/c/Users/u/AppData/npm/node_modules":   "Application data directory",
 		// System directories, at the root or in a home directory
+		"/usr/lib/node_modules":                    "System directory",
+		"/usr/share/nodejs/x/node_modules":         "System directory",
+		"/lib/x/vendor":                            "System directory",
+		"/etc/x/vendor":                            "System directory",
+		"/var/lib/app/node_modules":                "System directory",
+		"/private/etc/x/vendor":                    "System directory",
+		"/System/Library/x/vendor":                 "System directory",
+		`C:\Windows\System32\vendor`:               "System directory",
+		`C:\ProgramData\x\node_modules`:            "System directory",
+		"/mnt/c/Windows/x/vendor":                  "System directory",
+		"/mnt/d/ProgramData/x/vendor":              "System directory",
 		"/opt/vendor":                              "System directory",
 		"/snap/tool/node_modules":                  "Snap package directory",
 		"/home/u/snap/tool/node_modules":           "Snap package directory",

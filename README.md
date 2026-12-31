@@ -132,13 +132,17 @@ When running in interactive mode (default), use these keyboard shortcuts:
 | `TARGETS` | Target folder names to search for (comma-separated). **Required.** |
 |           | Examples: `node_modules`, `"vendor,.cache"`, `target`              |
 
+### Exclude patterns
+
+A folder is excluded if its path contains the pattern, for example `-E important` or `-E client/node_modules`. Matches entirely inside the starting directory's own path are ignored, so `-d ~/work -E work` still scans `~/work`. To exclude by location, use a full path. On Windows, case and slash direction don't matter.
+
 ### Options
 
 | Flag                     | Description                                               |
 | ------------------------ | --------------------------------------------------------- |
 | `-d, --directory PATH`   | Starting directory (default: current directory)           |
 | `-f, --full`             | Scan from user home directory                             |
-| `-E, --exclude PATTERNS` | Exclude patterns, comma-separated                         |
+| `-E, --exclude PATTERNS` | Exclude patterns, comma-separated; can be repeated        |
 | `-x, --exclude-hidden`   | Exclude hidden directories from scan                      |
 | `-D, --delete-all`       | Auto-delete found folders; risky ones need confirmation   |
 | `-y`                     | With `-D`, run unattended: no UI, risky folders skipped   |

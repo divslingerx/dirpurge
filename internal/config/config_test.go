@@ -1,9 +1,21 @@
 package config
 
 import (
+	"path/filepath"
 	"runtime"
 	"testing"
 )
+
+// absPath makes a Unix-style path absolute on every platform, which adds a
+// drive on Windows.
+func absPath(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return abs
+}
 
 func TestShouldExclude(t *testing.T) {
 	tests := []struct {
@@ -200,7 +212,7 @@ func TestGetStartPath(t *testing.T) {
 				Directory: "/home/user/projects",
 				FullScan:  false,
 			},
-			wantPath: "/home/user/projects",
+			wantPath: absPath(t, "/home/user/projects"),
 		},
 		{
 			name: "full scan from home",
@@ -409,11 +421,64 @@ func TestScansAllDrives_OnlyForWindowsRoot(t *testing.T) {
 }
 
 func TestShouldExclude_IgnoresHiddenParentsOfStartDirectory(t *testing.T) {
-	c := &Config{Directory: "/home/u/.work/app", ExcludeHidden: true}
-	if c.ShouldExclude("/home/u/.work/app") || c.ShouldExclude("/home/u/.work/app/src") {
+	start := absPath(t, "/home/u/.work/app")
+	c := &Config{Directory: start, ExcludeHidden: true}
+	if c.ShouldExclude(start) || c.ShouldExclude(filepath.Join(start, "src")) {
 		t.Error("excluded a visible directory because the start path is hidden")
 	}
-	if !c.ShouldExclude("/home/u/.work/app/.git/x") {
+	if !c.ShouldExclude(filepath.Join(start, ".git", "x")) {
 		t.Error("did not exclude a hidden directory below the start path")
+	}
+}
+
+func TestShouldExclude_MatchesBelowStartDirectory(t *testing.T) {
+	start := absPath(t, "/home/u/work")
+	tests := []struct {
+		pattern, path string
+		want          bool
+	}{
+		// A match entirely inside the start path is not a match
+		{"work", start, false},
+		{"work", start + "/app", false},
+		{"work/", start + "/app", false},
+		{"home", start + "/app", false},
+		{"work", start + "/work", true},
+		{"app", start + "/app", true},
+		{"/app", start + "/app", true},
+		{"app/", start + "/app", true},
+		// Patterns that begin in the start path but reach below it
+		{"work/app", start + "/app", true},
+		{start + "/app", start + "/app/src", true},
+		// A full path to the start directory or a parent is unambiguous
+		{start, start + "/app", true},
+		{absPath(t, "/home/u"), start + "/app", true},
+	}
+	for _, tt := range tests {
+		c := &Config{Directory: start, Exclude: []string{tt.pattern}}
+		if got := c.ShouldExclude(tt.path); got != tt.want {
+			t.Errorf("-E %s: ShouldExclude(%s) = %v, want %v", tt.pattern, tt.path, got, tt.want)
+		}
+	}
+}
+
+func TestContainsBelow_WindowsPaths(t *testing.T) {
+	const start = `C:\Users\Work`
+	tests := []struct {
+		pattern, path string
+		want          bool
+	}{
+		{"important/app", start + `\Important\App`, true},
+		{`Important\App`, start + `\important\app`, true},
+		{`c:\users\work\app`, start + `\App\src`, true},
+		{"work", start + `\app`, false},
+		{"app", `D:\App`, true}, // Another drive in an all-drives scan
+	}
+	for _, tt := range tests {
+		if got := containsBelow(tt.path, start, tt.pattern, "windows"); got != tt.want {
+			t.Errorf("containsBelow(%s, %s) = %v, want %v", tt.path, tt.pattern, got, tt.want)
+		}
+	}
+	if containsBelow("/dev/Important", "/dev", "important", "linux") {
+		t.Error("ignored case on a case-sensitive system")
 	}
 }
