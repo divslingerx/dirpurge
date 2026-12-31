@@ -11,8 +11,8 @@ import (
 
 func TestPackageJSON_NamedPipeDoesNotHangScan(t *testing.T) {
 	s := newProjectScanner(t, 0)
-	s.opts.Config.TargetFolders = []string{"node_modules"}
-	dir := s.opts.Config.Directory
+	s.config.TargetFolders = []string{"node_modules"}
+	dir := s.config.Directory
 	CreateTestDir(t, filepath.Join(dir, "node_modules"))
 	if err := syscall.Mkfifo(filepath.Join(dir, "package.json"), 0o644); err != nil {
 		t.Skipf("cannot create a named pipe: %v", err)

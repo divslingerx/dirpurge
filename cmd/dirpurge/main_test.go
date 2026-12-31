@@ -507,3 +507,47 @@ func TestCLI_RejectsMissingExcludePath(t *testing.T) {
 		t.Error("deleted a folder despite an invalid exclude")
 	}
 }
+
+// Only folders are checked against excludes, so a file would not be protected.
+func TestCLI_RejectsFileAsExclude(t *testing.T) {
+	root := t.TempDir()
+	mkdirs(t, root, "app/vendor")
+	file := filepath.Join(root, "app", "vendor", "keep.txt")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	for _, pattern := range []string{"./app/vendor/keep.txt", file} {
+		_, stderr, code := runCLI(t, "vendor", "-D", "-y", "-E", pattern)
+		if code != 1 || !strings.Contains(stderr, "not a directory") {
+			t.Errorf("-E %s: exit code = %d, stderr = %q, want 1 with an error", pattern, code, stderr)
+		}
+	}
+	if !exists(file) {
+		t.Error("deleted a file named in an exclude")
+	}
+}
+
+func TestCLI_JSONIsSorted(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "a/vendor", "b/vendor", "c/vendor")
+	for name, size := range map[string]int{"a": 20, "b": 30, "c": 10} {
+		if err := os.WriteFile(filepath.Join(dir, name, "vendor", "file"), make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for sort, want := range map[string]string{"size": "bac", "path": "abc"} {
+		out, _, _ := runCLI(t, "vendor", "--json", "-d", dir, "--sort", sort)
+		var results []struct{ ParentName string }
+		if err := json.Unmarshal(out, &results); err != nil {
+			t.Fatalf("invalid JSON %q: %v", out, err)
+		}
+		got := ""
+		for _, result := range results {
+			got += result.ParentName
+		}
+		if got != want {
+			t.Errorf("--sort %s: order = %s, want %s", sort, got, want)
+		}
+	}
+}

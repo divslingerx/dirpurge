@@ -30,15 +30,9 @@ type NodeModule struct {
 	Version      string    `json:"version,omitempty"`     // From package.json
 }
 
-// Options configures the scanner behavior
-type Options struct {
-	Config  *config.Config
-	Workers int
-}
-
 // Scanner handles concurrent directory scanning
 type Scanner struct {
-	opts         Options
+	config       *config.Config
 	excluder     *config.Excluder
 	results      chan *NodeModule
 	workChan     chan string
@@ -50,41 +44,32 @@ type Scanner struct {
 	stopOnce     sync.Once
 	errors       []error
 	errorMu      sync.Mutex
-	scanComplete chan bool // Signal when directory scanning is done
-
-	// Statistics
-	dirsScanned  atomic.Uint64
-	modulesFound atomic.Uint64
-	totalSize    atomic.Int64
-	startTime    time.Time
+	scanComplete chan struct{} // Closed when directory scanning is done
+	found        atomic.Uint64 // Target folders found so far
 }
 
 // New creates a new scanner instance
-func New(opts Options) *Scanner {
-	s := &Scanner{
-		opts:         opts,
-		excluder:     opts.Config.NewExcluder(),
+func New(cfg *config.Config) *Scanner {
+	return &Scanner{
+		config:       cfg,
+		excluder:     cfg.NewExcluder(),
 		results:      make(chan *NodeModule, 100),
 		workChan:     make(chan string, 1000),
-		sizeSem:      make(chan struct{}, max(opts.Workers, 1)),
+		sizeSem:      make(chan struct{}, cfg.Workers),
 		done:         make(chan struct{}),
-		errors:       make([]error, 0),
-		startTime:    time.Now(),
-		scanComplete: make(chan bool, 1),
+		scanComplete: make(chan struct{}),
 	}
-
-	return s
 }
 
 // Start begins scanning all configured paths
 func (s *Scanner) Start() <-chan *NodeModule {
 	// Start directory scanning workers
-	for i := 0; i < max(s.opts.Workers, 1); i++ {
+	for range s.config.Workers {
 		go s.worker()
 	}
 
 	// Get all root paths based on configuration
-	rootPaths := s.opts.Config.GetRootPaths()
+	rootPaths := s.config.GetRootPaths()
 
 	// Start scanning each root path concurrently
 	for _, root := range rootPaths {
@@ -100,9 +85,6 @@ func (s *Scanner) Start() <-chan *NodeModule {
 		// Workers are not counted: they only exit after workChan is closed.
 		s.pending.Wait()
 		close(s.workChan)
-
-		// Always send the complete signal (no default case)
-		s.scanComplete <- true
 		close(s.scanComplete)
 
 		// Close results channel when ALL size calculations are done
@@ -121,16 +103,15 @@ func (s *Scanner) Stop() {
 	})
 }
 
-// GetStats returns current scanning statistics
-func (s *Scanner) GetStats() (dirsScanned, modulesFound uint64, totalSize int64, duration time.Duration) {
-	return s.dirsScanned.Load(),
-		s.modulesFound.Load(),
-		s.totalSize.Load(),
-		time.Since(s.startTime)
+// Found returns how many target folders were found so far, including those
+// whose size is still being calculated.
+func (s *Scanner) Found() uint64 {
+	return s.found.Load()
 }
 
-// GetScanComplete returns a channel that signals when directory scanning is done
-func (s *Scanner) GetScanComplete() <-chan bool {
+// GetScanComplete returns a channel that is closed when directory scanning is
+// done
+func (s *Scanner) GetScanComplete() <-chan struct{} {
 	return s.scanComplete
 }
 
@@ -162,15 +143,7 @@ func (s *Scanner) scanRoot(root string) {
 		return
 	}
 
-	// Add to work queue
-	s.pending.Add(1)
-	select {
-	case s.workChan <- root:
-	default:
-		// Queue full, process directly
-		s.processDirectory(root)
-		s.pending.Done()
-	}
+	s.processDirectory(root)
 }
 
 func (s *Scanner) worker() {
@@ -184,13 +157,6 @@ func (s *Scanner) worker() {
 }
 
 func (s *Scanner) processDirectory(dirPath string) {
-	s.dirsScanned.Add(1)
-
-	// Check if this path should be excluded
-	if s.excluder.ShouldExclude(dirPath) {
-		return
-	}
-
 	// Read directory entries
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
@@ -207,7 +173,7 @@ func (s *Scanner) processDirectory(dirPath string) {
 		fullPath := filepath.Join(dirPath, name)
 
 		// Check if this is a target folder
-		if s.opts.Config.IsTargetFolder(name) && entry.IsDir() {
+		if s.config.IsTargetFolder(name) && entry.IsDir() {
 			if !s.excluder.MatchesExclude(fullPath) {
 				s.handleTargetFolder(fullPath, dirPath)
 			}
@@ -231,7 +197,7 @@ func (s *Scanner) processDirectory(dirPath string) {
 }
 
 func (s *Scanner) handleTargetFolder(path string, parentPath string) {
-	s.modulesFound.Add(1)
+	s.found.Add(1)
 
 	nm := &NodeModule{
 		Path:       path,
@@ -276,8 +242,6 @@ func (s *Scanner) handleTargetFolder(path string, parentPath string) {
 		if hasExcluded && !nm.IsRisky {
 			nm.IsRisky, nm.RiskReason = true, "contains an excluded folder"
 		}
-
-		s.totalSize.Add(nm.Size)
 
 		// Wait for the consumer however slow it is, unless the scan is stopped
 		select {

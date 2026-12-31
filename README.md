@@ -135,7 +135,7 @@ When running in interactive mode (default), use these keyboard shortcuts:
 
 ### Exclude patterns
 
-A folder is excluded if its path contains the pattern, for example `-E important` or `-E client/node_modules`. Matches entirely inside the starting directory's own path are ignored, so `-d ~/work -E work` still scans `~/work`. To exclude by location, use a full path, or one that starts with `./`, `../` (both relative to the current directory, not to `-d`) or `~/`. Those three must exist. Full paths also match through symlinks. A target that contains an excluded folder is marked as risky, so it is never deleted without confirmation. On Windows, case and slash direction don't matter.
+A folder is excluded if its path contains the pattern, for example `-E important` or `-E client/node_modules`. Matches entirely inside the starting directory's own path are ignored, so `-d ~/work -E work` still scans `~/work`. To exclude by location, use a full path, or one that starts with `./`, `../` (both relative to the current directory, not to `-d`) or `~/`. Those three must exist. Full paths also match through symlinks. A target that contains an excluded folder is marked as risky, so it is never deleted without confirmation. Only folders can be excluded, so a full or relative path to a file is an error. Case never matters, and on Windows neither does slash direction.
 
 ### Options
 
@@ -151,7 +151,7 @@ A folder is excluded if its path contains the pattern, for example `-E important
 | `-c, --bg-color COLOR`   | Highlight color (blue, cyan, green, magenta, red, white, yellow) |
 | `-e, --hide-errors`      | Hide error messages (JSON modes still exit with 1)        |
 | `-gb, --size-unit UNIT`  | Size display unit (auto, mb, gb)                          |
-| `-s, --sort TYPE`        | Sort results by: size, path, name, date (default: size)   |
+| `-s, --sort TYPE`        | Sort by size, path, name, date; not for `--json-stream`   |
 | `--json`                 | Output results as JSON array                              |
 | `--json-stream`          | Output results as streaming JSON (one per line)           |
 | `--workers N`            | Number of concurrent workers (default: CPU cores × 2)     |

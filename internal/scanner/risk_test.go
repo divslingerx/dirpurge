@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 	t.Setenv("HOME", "/data/me")
 	t.Setenv("USERPROFILE", "/data/me")
-	s := New(Options{Config: config.NewConfig(), Workers: 1})
+	s := New(config.NewConfig())
 
 	safe := []string{
 		// App names inside longer words
@@ -55,6 +56,7 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/home/u/.vscode-server/bin/node_modules":   "Application directory",
 		"/mnt/c/Program Files (x86)/x/node_modules": "System application directory",
 		"/mnt/c/Users/u/AppData/npm/node_modules":   "Application data directory",
+		"/home/u/docker/volumes/node_modules":       "Application directory",
 		// System directories, at the root or in a home directory
 		"/usr/lib/node_modules":            "System directory",
 		"/usr/share/nodejs/x/node_modules": "System directory",
@@ -77,6 +79,7 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/boot":                              "System directory",
 		"/var/lib":                           "System directory",
 		"/snap":                              "Snap package directory",
+		"/Applications/X.app/vendor":         "System application directory",
 		"/Library":                           "System library directory",
 		"/Volumes/Ext/Library":               "System library directory",
 		"/snap/tool/node_modules":            "Snap package directory",
@@ -89,6 +92,7 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		// Hidden targets that are not project caches
 		"/home/u/projects/web/.git":    "Hidden directory",
 		"/home/u/projects/web/.config": "Configuration directory",
+		"/home/u/.hidden/node_modules": "Hidden directory",
 		"/home/u/.tool/web/.cache":     "Hidden directory",
 		"/home/u/.cache":               "Hidden directory",
 		"/Users/u/.cache":              "Hidden directory",
@@ -105,9 +109,26 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 }
 
 func TestAnalyzeRiskResolved_UnresolvablePathIsRisky(t *testing.T) {
-	s := New(Options{Config: config.NewConfig(), Workers: 1})
+	s := New(config.NewConfig())
 	missing := filepath.Join(t.TempDir(), "missing", "vendor")
 	if risky, _ := s.analyzeRiskResolved(missing); !risky {
 		t.Error("a path whose real location is unknown is reported as safe")
+	}
+}
+
+func TestAnalyzeRisk_RecognizesHomeBehindSymlink(t *testing.T) {
+	home, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skipf("cannot create symlinks: %v", err)
+	}
+	t.Setenv("HOME", link)
+	t.Setenv("USERPROFILE", link)
+	home, err := filepath.EvalSymlinks(home) // The temp folder can be a symlink too
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(config.NewConfig())
+	if risky, _ := s.analyzeRisk(filepath.Join(home, ".cache")); !risky {
+		t.Error("the user's shared cache is reported as safe")
 	}
 }

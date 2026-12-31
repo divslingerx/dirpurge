@@ -156,9 +156,15 @@ func segmentsBelowDrive(segments []string) []string {
 // usual locations, since a scan can cover other users.
 func segmentsBelowHome(path string, segments []string) []string {
 	if dir, err := os.UserHomeDir(); err == nil {
-		prefix := strings.TrimSuffix(normalizePath(dir), "/") + "/"
-		if prefix != "/" && strings.HasPrefix(path, prefix) {
-			return strings.Split(strings.TrimPrefix(path, prefix), "/")
+		homes := []string{dir}
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			homes = append(homes, resolved) // A scan can start from the real path
+		}
+		for _, home := range homes {
+			prefix := strings.TrimSuffix(normalizePath(home), "/") + "/"
+			if prefix != "/" && strings.HasPrefix(path, prefix) {
+				return strings.Split(strings.TrimPrefix(path, prefix), "/")
+			}
 		}
 	}
 

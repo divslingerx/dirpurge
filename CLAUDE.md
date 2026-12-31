@@ -42,7 +42,7 @@ go test ./internal/scanner -race -v   # Scanner race detection (verbose)
 go run -race ./cmd/dirpurge node_modules       # Run application with race detector
 
 # Run specific tests
-go test ./internal/scanner -run TestTargetDetection  # Run specific test
+go test ./internal/scanner -run TestScan_FindsTargets  # Run specific test
 go test ./internal/... -short                        # Run short tests only
 
 # Dependencies management
@@ -79,7 +79,7 @@ The codebase follows a clean architecture pattern with clear separation of conce
 4. **Config** (`internal/config/config.go`)
    - Centralized configuration management
    - Target folder patterns (user-specified, no defaults)
-   - Exclusion patterns and hidden directory handling. Target folders are checked with `MatchesExclude`, not `ShouldExclude`, so `-x` never hides a target such as `.cache`. Both are methods of `Excluder` (`exclude.go`), created once per scan because resolving paths for every folder is slow
+   - Exclusion patterns and hidden directory handling. Target folders are checked with `MatchesExclude`, not `ShouldExclude`, so `-x` never hides a target such as `.cache`. Both are methods of `Excluder` (`exclude.go`), created once per scan because resolving paths for every folder is slow. Patterns ignore case on every platform, since a Linux disk can too (`/mnt/c` in WSL)
    - Windows multi-drive support when scanning from root
 
 ### Key Design Patterns
@@ -95,7 +95,7 @@ The codebase follows a clean architecture pattern with clear separation of conce
 - Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag). Rules live in `internal/scanner/risk.go` and match whole path segments, never substrings. Both the path as scanned and its symlink-resolved location are checked, and a path that cannot be resolved is risky. A target containing a folder that matches `-E` is also risky
 - Delete operations run asynchronously - TUI receives completion/error via Bubble Tea messages
 - JSON output modes (`--json`, `--json-stream`) bypass TUI entirely for scripting/automation
-- Three output modes: Interactive TUI (default), JSON array (buffered), JSON stream (line-by-line)
+- Three output modes: Interactive TUI (default), JSON array (buffered, sorted by `--sort`), JSON stream (line-by-line, unsorted)
 - **Error reporting in JSON mode**: Scan errors, including files whose size could not be read, are written to stderr (not included in JSON stdout), and exit code is 1 if any errors occurred. `--hide-errors` silences the messages but keeps the exit code
 
 ## Module Structure
@@ -115,9 +115,9 @@ internal/
 The project has comprehensive tests for core functionality:
 
 - **Config tests** (`internal/config/config_test.go`) - Test exclusion logic, target detection, path resolution
-- **Scanner tests** (`internal/scanner/scanner_test.go`) - Test concurrent scanning, target detection, risk analysis, statistics, nil logger handling
-- **Deleter tests** (`internal/deleter/deleter_test.go`) - Test deletion, dry-run mode, platform-specific behavior
-- **Test utilities** (`internal/scanner/testutil_test.go`) - Helper functions for creating test file trees and collecting results
+- **Scanner tests** (`internal/scanner/scanner_test.go`) - Test target detection, sizes, stopping early, slow consumers. Risk rules are in `risk_test.go`
+- **Deleter tests** (`internal/deleter/deleter_test.go`) - Test deletion, dry-run mode, retries, the concurrency limit
+- **Test utilities** (`internal/scanner/testutil_test.go`) - Helper functions for creating test files and collecting results
 
 Tests use `t.TempDir()` for safe temporary directory creation and automatic cleanup. CLI tests run with an empty temporary folder as the home and current directory, so they cannot reach real files. Never scan or delete real system paths in a test: pass them to `analyzeRisk` as strings. Always run tests with `-race` flag to catch concurrency issues since the scanner heavily uses goroutines and channels.
 

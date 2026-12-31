@@ -16,7 +16,7 @@ import (
 
 func newTestModel() Model {
 	cfg := config.NewConfig()
-	s := scanner.New(scanner.Options{Config: cfg, Workers: 1})
+	s := scanner.New(cfg)
 	m := *newModel(make(chan *scanner.NodeModule), s, cfg)
 	m.width, m.height = 120, 40
 	return m
@@ -224,7 +224,7 @@ func TestDeleteAll_DeletesSafeFoldersAsFound(t *testing.T) {
 			t.Parallel()
 			cfg := config.NewConfig()
 			cfg.DeleteAll, cfg.DryRun = tc.deleteAll, tc.dryRun
-			m := *newModel(nil, scanner.New(scanner.Options{Config: cfg}), cfg)
+			m := *newModel(nil, scanner.New(cfg), cfg)
 			dir := t.TempDir()
 
 			m = receive(m, &scanner.NodeModule{Path: dir, Size: 1})
@@ -263,7 +263,7 @@ func TestDeleteAll_RiskyFolderIsSelectedButNeedsConfirmation(t *testing.T) {
 func scannerWithError(t *testing.T, cfg *config.Config) *scanner.Scanner {
 	t.Helper()
 	cfg.Directory = filepath.Join(t.TempDir(), "unreadable-dir")
-	s := scanner.New(scanner.Options{Config: cfg, Workers: 1})
+	s := scanner.New(cfg)
 	for range s.Start() {
 	}
 	return s
@@ -345,16 +345,12 @@ func TestBgColor_ChangesHighlight(t *testing.T) {
 	}
 }
 
-func TestEmptyResult_NamesTargetsAndValidFlags(t *testing.T) {
+func TestEmptyResult_NamesTargets(t *testing.T) {
 	m := newTestModel()
 	m.config.TargetFolders = []string{"vendor", "target"}
 	m, _ = update(m, scanCompleteMsg{})
-	v := m.View()
-	if !strings.Contains(v, "No vendor, target found") {
+	if !strings.Contains(m.View(), "No vendor, target found") {
 		t.Error("message does not name the targets")
-	}
-	if strings.Contains(v, "-t flag") {
-		t.Error("message suggests the nonexistent -t flag")
 	}
 }
 

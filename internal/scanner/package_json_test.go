@@ -9,8 +9,8 @@ import (
 
 func TestPackageJSON_OversizedFileIsIgnored(t *testing.T) {
 	s := newProjectScanner(t, 0)
-	s.opts.Config.TargetFolders = []string{"node_modules"}
-	dir := s.opts.Config.Directory
+	s.config.TargetFolders = []string{"node_modules"}
+	dir := s.config.Directory
 	CreateTestDir(t, filepath.Join(dir, "node_modules"))
 	CreateTestFile(t, dir, "package.json", `{"name": "big"}`+strings.Repeat(" ", 2<<20))
 

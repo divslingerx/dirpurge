@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 )
 
 // Config holds all configuration options for dirpurge
@@ -41,13 +42,11 @@ type Config struct {
 // NewConfig creates a config with default values
 func NewConfig() *Config {
 	return &Config{
-		Directory:     ".",
-		TargetFolders: []string{}, // No default - user must specify targets
-		BgColor:       "blue",
-		SizeUnit:      "auto",
-		SortBy:        "size",
-		Workers:       runtime.NumCPU() * 2,
-		Exclude:       []string{},
+		Directory: ".",
+		BgColor:   "blue",
+		SizeUnit:  "auto",
+		SortBy:    "size",
+		Workers:   runtime.NumCPU() * 2,
 	}
 }
 
@@ -70,19 +69,14 @@ func (c *Config) GetStartPath() string {
 	return abs
 }
 
-// GetRootPaths returns all root paths to scan
+// GetRootPaths returns all root paths to scan. The start path must be known.
 func (c *Config) GetRootPaths() []string {
-	startPath := c.GetStartPath()
-	if startPath == "" {
-		return nil // Never fall back to scanning the current directory
-	}
-
 	// On Windows, if scanning from root, scan all drives
 	if c.scansAllDrives(runtime.GOOS) {
 		return getAllWindowsDrives()
 	}
 
-	return []string{startPath}
+	return []string{c.GetStartPath()}
 }
 
 // scansAllDrives reports whether the start directory means every drive. Only a
@@ -105,10 +99,5 @@ func getAllWindowsDrives() []string {
 
 // IsTargetFolder checks if a folder name is a target
 func (c *Config) IsTargetFolder(name string) bool {
-	for _, target := range c.TargetFolders {
-		if name == target {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.TargetFolders, name)
 }

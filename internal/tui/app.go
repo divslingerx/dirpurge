@@ -31,7 +31,6 @@ const (
 type ListItem struct {
 	Module   *scanner.NodeModule
 	State    ItemState
-	Error    string
 	Selected bool
 }
 
@@ -69,8 +68,6 @@ func newModel(results <-chan *scanner.NodeModule, s *scanner.Scanner, cfg *confi
 		config:        cfg,
 		deleter:       deleter.New(cfg.DryRun),
 		results:       results,
-		items:         make([]*ListItem, 0),
-		filteredItems: make([]*ListItem, 0),
 		scanning:      true,
 		scanStartTime: time.Now(),
 	}

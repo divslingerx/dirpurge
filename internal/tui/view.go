@@ -164,7 +164,7 @@ func (m *Model) renderTable() string {
 			return lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("  Searching...")
 		}
 		// Found items only appear once their size is known
-		if _, found, _, _ := m.scanner.GetStats(); found > 0 {
+		if m.scanner.Found() > 0 {
 			return lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("  Calculating sizes...")
 		}
 		// Show helpful message when nothing found
@@ -181,20 +181,8 @@ func (m *Model) renderTable() string {
 
 	var b strings.Builder
 
-	// Calculate visible items
-	visibleHeight := m.height - 11 // Account for header and controls
-	if m.scanning {
-		visibleHeight -= 2 // Account for progress bar
-	}
-	if visibleHeight < 1 {
-		visibleHeight = 1
-	}
-
 	start := m.scrollOffset
-	end := start + visibleHeight
-	if end > len(m.filteredItems) {
-		end = len(m.filteredItems)
-	}
+	end := min(start+m.visibleRows(), len(m.filteredItems))
 
 	// Render each item
 	for i := start; i < end; i++ {
@@ -292,7 +280,7 @@ func (m *Model) renderTable() string {
 }
 
 func (m *Model) renderProgressBar() string {
-	if m.width < 20 || !m.scanning {
+	if m.width < 20 {
 		return ""
 	}
 

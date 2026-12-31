@@ -60,7 +60,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 
 		case " ", "delete":
-			if len(m.filteredItems) > 0 && m.cursor < len(m.filteredItems) {
+			if m.cursor < len(m.filteredItems) {
 				item := m.filteredItems[m.cursor]
 				if item.deletable() {
 					if item.Module.IsRisky {
@@ -111,7 +111,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.adjustScroll()
 
 		case "o":
-			if len(m.filteredItems) > 0 && m.cursor < len(m.filteredItems) {
+			if m.cursor < len(m.filteredItems) {
 				m.openInExplorer(m.filteredItems[m.cursor].Module.Path)
 			}
 
@@ -150,7 +150,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "x":
 			// Toggle selection for current item
-			if len(m.filteredItems) > 0 && m.cursor < len(m.filteredItems) {
+			if m.cursor < len(m.filteredItems) {
 				item := m.filteredItems[m.cursor]
 				if item.deletable() {
 					item.Selected = !item.Selected
@@ -205,7 +205,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case deletedMsg:
 		if msg.err != nil {
 			msg.item.State = StateError
-			msg.item.Error = msg.err.Error()
 			// Add error to errors list for display
 			m.errors = append(m.errors, fmt.Sprintf("%s: %v", filepath.Base(msg.item.Module.Path), msg.err))
 			// Keep only last 10 errors
@@ -224,9 +223,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case scanCompleteMsg:
 		m.scanning = false
-		if m.scanDuration == 0 {
-			m.scanDuration = time.Since(m.scanStartTime)
-		}
+		m.scanDuration = time.Since(m.scanStartTime)
 		return m, nil
 
 	case tickMsg:
@@ -241,14 +238,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) adjustScroll() {
-	visibleHeight := m.height - 11
+// visibleRows returns how many list rows fit in the window.
+func (m *Model) visibleRows() int {
+	rows := m.height - 11 // Header and controls
 	if m.scanning {
-		visibleHeight -= 2
+		rows -= 2 // Progress bar
 	}
-	if visibleHeight < 1 {
-		visibleHeight = 1
-	}
+	return max(rows, 1)
+}
+
+func (m *Model) adjustScroll() {
+	visibleHeight := m.visibleRows()
 
 	if m.cursor < m.scrollOffset {
 		m.scrollOffset = m.cursor
@@ -264,23 +264,8 @@ func (m *Model) sortItems() {
 
 func sortBy(items []*ListItem, key string) {
 	sort.SliceStable(items, func(i, j int) bool {
-		return sortsBefore(items[i], items[j], key)
+		return items[i].Module.SortsBefore(items[j].Module, key)
 	})
-}
-
-func sortsBefore(x, y *ListItem, key string) bool {
-	a, b := x.Module, y.Module
-	switch key {
-	case "size":
-		return a.Size > b.Size
-	case "name":
-		return a.ParentName < b.ParentName
-	case "path":
-		return a.Path < b.Path
-	case "date":
-		return a.LastModified.After(b.LastModified)
-	}
-	return false
 }
 
 // insertItem adds a new item at its sorted position, which avoids sorting and
@@ -296,7 +281,7 @@ func (m *Model) insertItem(item *ListItem) {
 
 // insertSorted inserts item into a sorted list, after any items equal to it.
 func insertSorted(items []*ListItem, item *ListItem, key string) []*ListItem {
-	i := sort.Search(len(items), func(i int) bool { return sortsBefore(item, items[i], key) })
+	i := sort.Search(len(items), func(i int) bool { return item.Module.SortsBefore(items[i].Module, key) })
 	return slices.Insert(items, i, item)
 }
 
@@ -378,12 +363,8 @@ func tickCmd() tea.Cmd {
 
 func (m Model) waitForScanComplete() tea.Cmd {
 	return func() tea.Msg {
-		// Wait for scan complete signal
-		_, ok := <-m.scanner.GetScanComplete()
-		if ok {
-			return scanCompleteMsg{}
-		}
-		return nil
+		<-m.scanner.GetScanComplete()
+		return scanCompleteMsg{}
 	}
 }
 

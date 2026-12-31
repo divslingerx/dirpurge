@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -18,6 +20,8 @@ import (
 )
 
 const version = "v0.4.0"
+
+var errNotDirectory = errors.New("not a directory")
 
 func main() {
 	cfg := parseFlags()
@@ -48,12 +52,7 @@ func main() {
 	}
 
 	// Create scanner with configuration
-	scannerOpts := scanner.Options{
-		Config:  cfg,
-		Workers: cfg.Workers,
-	}
-
-	s := scanner.New(scannerOpts)
+	s := scanner.New(cfg)
 	results := s.Start()
 
 	// Handle different output modes
@@ -64,7 +63,7 @@ func main() {
 			os.Exit(1)
 		}
 	case cfg.JSON:
-		handleJSON(results)
+		handleJSON(results, cfg.SortBy)
 		if printErrors(s, cfg.HideErrors) {
 			os.Exit(1)
 		}
@@ -236,10 +235,16 @@ func parseInterspersed(args []string) []string {
 
 // resolveExclude turns a pattern that starts with ./, ../ or ~/ into a full
 // path, since as plain text it would never match. The path must exist, so that a
-// mistake cannot leave a folder unprotected. Other patterns are kept as is.
+// mistake cannot leave a folder unprotected. Other patterns are kept as is, but a
+// full path to a file is an error too, since only folders can be excluded.
 func resolveExclude(pattern string) (string, error) {
 	first, rest, isPath := strings.Cut(filepath.ToSlash(pattern), "/")
 	if !isPath || first != "." && first != ".." && first != "~" {
+		if filepath.IsAbs(pattern) {
+			if info, err := os.Stat(pattern); err == nil && !info.IsDir() {
+				return "", errNotDirectory
+			}
+		}
 		return pattern, nil
 	}
 
@@ -255,8 +260,12 @@ func resolveExclude(pattern string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(path); err != nil {
+	info, err := os.Stat(path)
+	if err != nil {
 		return "", err
+	}
+	if !info.IsDir() {
+		return "", errNotDirectory
 	}
 	return config.KeepTrailingSlash(pattern, path), nil
 }
@@ -414,11 +423,14 @@ func handleJSONStream(results <-chan *scanner.NodeModule) bool {
 	return true
 }
 
-func handleJSON(results <-chan *scanner.NodeModule) {
+func handleJSON(results <-chan *scanner.NodeModule, sortBy string) {
 	allResults := []*scanner.NodeModule{} // Not nil, so no results encode as []
 	for result := range results {
 		allResults = append(allResults, result)
 	}
+	sort.SliceStable(allResults, func(i, j int) bool {
+		return allResults[i].SortsBefore(allResults[j], sortBy)
+	})
 
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")

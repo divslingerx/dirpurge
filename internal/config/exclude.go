@@ -24,10 +24,6 @@ func (c *Config) NewExcluder() *Excluder {
 	}
 
 	for _, pattern := range c.Exclude {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" {
-			continue
-		}
 		e.patterns = append(e.patterns, pattern)
 
 		// A full path can lead through a symlink to the scanned folders
@@ -63,7 +59,7 @@ func (e *Excluder) ShouldExclude(path string) bool {
 		}
 		parts := strings.Split(filepath.ToSlash(hiddenPath), "/")
 		for _, part := range parts {
-			if strings.HasPrefix(part, ".") && part != "." && part != ".." {
+			if strings.HasPrefix(part, ".") && part != "." {
 				return true
 			}
 		}
@@ -109,13 +105,15 @@ func (e *Excluder) belowStart(path string) (string, bool) {
 
 // containsBelow reports whether path contains pattern. A match that lies
 // entirely inside the start path does not count, since the user chose to scan
-// there, unless the pattern is a full path to it or one of its parents.
+// there, unless the pattern is a full path to it or one of its parents. Case is
+// ignored even on Linux: a disk there can ignore it too, such as /mnt/c in WSL,
+// and excluding too much is safer than too little.
 func containsBelow(path, start, pattern, goos string) bool {
 	normalize := func(s string) string {
 		if goos == "windows" {
-			return strings.ToLower(strings.ReplaceAll(s, `\`, "/"))
+			s = strings.ReplaceAll(s, `\`, "/")
 		}
-		return s
+		return strings.ToLower(s)
 	}
 	// End folders with a slash, so that a pattern such as "work/" matches them
 	path = strings.TrimSuffix(normalize(path), "/") + "/"
