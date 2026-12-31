@@ -242,15 +242,9 @@ func (s *Scanner) processDirectory(dirPath string) {
 func (s *Scanner) handleTargetFolder(path string, parentPath string) {
 	s.modulesFound.Add(1)
 
-	// Get parent directory name for display
-	parentName := filepath.Base(parentPath)
-	if parentName == "." || parentName == "/" || parentName == "\\" {
-		parentName = filepath.Base(filepath.Dir(path))
-	}
-
 	nm := &NodeModule{
 		Path:       path,
-		ParentName: parentName,
+		ParentName: filepath.Base(parentPath),
 	}
 
 	// Try to read package.json for project name

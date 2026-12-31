@@ -183,16 +183,3 @@ func (c *Config) IsTargetFolder(name string) bool {
 	}
 	return false
 }
-
-// ValidateBgColor ensures the background color is valid
-func (c *Config) ValidateBgColor() string {
-	validColors := map[string]bool{
-		"blue": true, "cyan": true, "magenta": true,
-		"red": true, "white": true, "yellow": true, "green": true,
-	}
-
-	if !validColors[c.BgColor] {
-		return "blue" // default
-	}
-	return c.BgColor
-}

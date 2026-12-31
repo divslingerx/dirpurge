@@ -347,7 +347,7 @@ Press ? to return`
 // highlightStyle returns the cursor row style for the configured color
 func (m *Model) highlightStyle() lipgloss.Style {
 	background, foreground := "33", "255"
-	switch m.config.ValidateBgColor() {
+	switch m.config.BgColor {
 	case "cyan":
 		background = "30"
 	case "magenta":
