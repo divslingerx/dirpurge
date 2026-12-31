@@ -19,6 +19,12 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/home/u/original/node_modules",
 		"/home/u/community/node_modules",
 		"/home/u/my-chrome-extension/node_modules",
+		// App names that are common for folders in a project
+		"/home/u/projects/app/android/app/build",
+		"/home/u/projects/docker/node_modules",
+		`C:\Users\u\projects\discord\node_modules`,
+		"/mnt/c/projects/unity/build",
+		"/mnt/data/projects/godot/build",
 		// System directory names inside a project
 		"/home/u/projects/applications/web/node_modules",
 		"/home/u/projects/library/node_modules",
@@ -66,6 +72,15 @@ func TestAnalyzeRisk_MatchesWholePathSegments(t *testing.T) {
 		"/mnt/c/Program Files (x86)/x/node_modules": "System application directory",
 		"/mnt/c/Users/u/AppData/npm/node_modules":   "Application data directory",
 		"/home/u/docker/volumes/node_modules":       "Application directory",
+		// Ambiguous names count at the top of a home directory or drive
+		"/home/u/android/sdk/build":              "Application directory",
+		"/mnt/c/Users/u/Unity-2022.3/x/build":    "Application directory",
+		`D:\Unity\Hub\node_modules`:              "Application directory",
+		"/mnt/d/Discord/node_modules":            "Application directory",
+		"/mnt/data/docker/volumes/x/vendor":      "Application directory",
+		"/Volumes/Ext/Docker/vendor":             "Application directory",
+		"/docker/volumes/x/vendor":               "Application directory",
+		"/home/u/projects/android-studio/vendor": "Application directory",
 		// System directories, at the root or in a home directory
 		"/usr/lib/node_modules":            "System directory",
 		"/usr/share/nodejs/x/node_modules": "System directory",

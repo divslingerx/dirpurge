@@ -43,16 +43,23 @@ var homeDirs = map[string]string{
 // trailing version number.
 var appNames = toSet(
 	"vscode", "vscode-server", "vs code", "microsoft vs code", "visual studio code",
-	"discord", "slack", "spotify",
-	"chrome", "google-chrome", "firefox", "edge", "microsoft-edge",
+	"spotify",
+	"chrome", "google-chrome", "firefox", "microsoft-edge",
 	"brave", "brave-browser", "opera", "vivaldi",
 	"intellij", "intellij idea", "intellijidea", "idea-iu", "idea-ic",
 	"webstorm", "pycharm", "goland", "rider", "datagrip",
-	"android", "android studio", "android-studio",
-	"unity", "unity hub", "unreal", "unreal engine", "godot",
-	"steam", "steamapps", "steamlibrary", "epic", "epic games", "origin",
+	"android studio", "android-studio",
+	"unity hub", "unreal", "unreal engine",
+	"steam", "steamapps", "steamlibrary", "epic", "epic games",
 	"battle.net", "uplay",
-	"postman", "insomnia", "docker", "docker desktop", "vagrant", "virtualbox",
+	"postman", "insomnia", "docker desktop", "vagrant", "virtualbox",
+)
+
+// ambiguousAppNames are applications too, but also common names for folders in a
+// project, such as android in a mobile app. They only count at the top of a home
+// directory or drive.
+var ambiguousAppNames = toSet(
+	"android", "discord", "docker", "edge", "godot", "origin", "slack", "unity",
 )
 
 // projectCaches are hidden folders that build tools recreate on demand.
@@ -95,7 +102,8 @@ func (s *Scanner) analyzeRisk(path string) (bool, string) {
 			return true, dir.reason
 		}
 	}
-	if below := segmentsBelowDrive(segments); len(below) > 0 && driveDirs[below[0]] {
+	below := segmentsBelowDrive(segments)
+	if len(below) > 0 && driveDirs[below[0]] {
 		return true, "System directory"
 	}
 	// Drives are mounted directly in /mnt, such as /mnt/c in WSL
@@ -125,8 +133,12 @@ func (s *Scanner) analyzeRisk(path string) (bool, string) {
 	}
 
 	for _, segment := range segments {
-		name := strings.TrimPrefix(segment, ".")
-		if appNames[name] || appNames[versionSuffix.ReplaceAllString(name, "")] {
+		if isAppName(segment, appNames) {
+			return true, "Application directory"
+		}
+	}
+	for _, top := range [][]string{segments, below, home} {
+		if len(top) > 0 && isAppName(top[0], ambiguousAppNames) {
 			return true, "Application directory"
 		}
 	}
@@ -147,13 +159,21 @@ func (s *Scanner) analyzeRisk(path string) (bool, string) {
 	return false, ""
 }
 
-// segmentsBelowDrive returns the segments after a Windows drive, either C:\ or
-// /mnt/c in WSL, or nil if path is not on one.
+// isAppName reports whether segment is one of names, ignoring a leading dot and a
+// trailing version number.
+func isAppName(segment string, names map[string]bool) bool {
+	name := strings.TrimPrefix(segment, ".")
+	return names[name] || names[versionSuffix.ReplaceAllString(name, "")]
+}
+
+// segmentsBelowDrive returns the segments after a drive, which is C:\ on Windows,
+// /mnt/<name> on Linux and in WSL, or /Volumes/<name> on macOS. It returns nil if
+// path is not on one.
 func segmentsBelowDrive(segments []string) []string {
 	if strings.HasSuffix(segments[0], ":") {
 		return segments[1:]
 	}
-	if len(segments) > 1 && segments[0] == "mnt" && len(segments[1]) == 1 {
+	if len(segments) > 1 && (segments[0] == "mnt" || segments[0] == "volumes") {
 		return segments[2:]
 	}
 	return nil
