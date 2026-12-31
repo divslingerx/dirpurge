@@ -235,12 +235,12 @@ func (s *Scanner) handleTargetFolder(path string, parentPath string) {
 		defer s.sizeWg.Done()
 
 		s.sizeSem <- struct{}{}
-		size, hasExcluded := s.calculateSize(path)
+		size, riskReason := s.calculateSize(path)
 		<-s.sizeSem
 
 		nm.Size = size
-		if hasExcluded && !nm.IsRisky {
-			nm.IsRisky, nm.RiskReason = true, "contains an excluded folder"
+		if riskReason != "" && !nm.IsRisky {
+			nm.IsRisky, nm.RiskReason = true, riskReason
 		}
 
 		// Wait for the consumer however slow it is, unless the scan is stopped
@@ -264,9 +264,10 @@ func readPackageJSON(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// calculateSize returns the total size of the files in path, and whether path
-// contains a folder that matches an exclude pattern.
-func (s *Scanner) calculateSize(path string) (size int64, hasExcluded bool) {
+// calculateSize returns the total size of the files in path, and why its contents
+// make it risky to delete, or "" if they do not: it contains a folder that
+// matches an exclude pattern, or a Git repository, which can hold unpushed work.
+func (s *Scanner) calculateSize(path string) (size int64, riskReason string) {
 
 	// Use efficient WalkDir - much faster than recursive goroutines
 	// The callback never returns an error, so neither does WalkDir
@@ -280,9 +281,16 @@ func (s *Scanner) calculateSize(path string) (size int64, hasExcluded bool) {
 			return fs.SkipAll // Stop if scanner stopped
 		}
 
-		if d.IsDir() {
-			hasExcluded = hasExcluded || p != path && s.excluder.MatchesExclude(p)
-		} else {
+		// In a worktree or submodule .git is a file
+		if riskReason == "" && p != path {
+			if d.IsDir() && s.excluder.MatchesExclude(p) {
+				riskReason = "contains an excluded folder"
+			} else if d.Name() == ".git" {
+				riskReason = "contains a Git repository"
+			}
+		}
+
+		if !d.IsDir() {
 			info, err := d.Info()
 			if err != nil {
 				s.addSizeError(err)
@@ -294,7 +302,7 @@ func (s *Scanner) calculateSize(path string) (size int64, hasExcluded bool) {
 		return nil
 	})
 
-	return size, hasExcluded
+	return size, riskReason
 }
 
 // addSizeError records a file whose size is missing from the total. Files that

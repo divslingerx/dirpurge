@@ -381,6 +381,21 @@ func TestCLI_UnattendedDeleteAllKeepsTargetContainingExcluded(t *testing.T) {
 	}
 }
 
+func TestCLI_UnattendedDeleteAllKeepsTargetContainingGitRepository(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "a/vendor/lib/.git", "b/vendor/lib")
+	out, _, _ := runCLI(t, "vendor", "-D", "-y", "-d", dir)
+	if !exists(dir, "a/vendor/lib/.git") {
+		t.Error("deleted a Git repository inside a target")
+	}
+	if exists(dir, "b/vendor") {
+		t.Error("did not delete the target without a Git repository")
+	}
+	if !strings.Contains(string(out), "contains a Git repository") {
+		t.Errorf("output does not explain the skip:\n%s", out)
+	}
+}
+
 func TestCLI_StartingFromFileFails(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {

@@ -92,7 +92,7 @@ The codebase follows a clean architecture pattern with clear separation of conce
 ## Important Implementation Details
 
 - Scanner uses `filepath.WalkDir` for efficient size calculation instead of recursive goroutines
-- Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag). Rules live in `internal/scanner/risk.go` and match whole path segments, never substrings. Both the path as scanned and its symlink-resolved location are checked, and a path that cannot be resolved is risky. A target containing a folder that matches `-E` is also risky
+- Risk analysis checks for system/application directories to prevent accidental deletion (marks with `IsRisky` flag). Rules live in `internal/scanner/risk.go` and match whole path segments, never substrings. Both the path as scanned and its symlink-resolved location are checked, and a path that cannot be resolved is risky. A target containing a folder that matches `-E`, or a Git repository, is also risky; `calculateSize` finds these while it walks the target
 - Delete operations run asynchronously - TUI receives completion/error via Bubble Tea messages
 - JSON output modes (`--json`, `--json-stream`) bypass TUI entirely for scripting/automation
 - Three output modes: Interactive TUI (default), JSON array (buffered, sorted by `--sort`), JSON stream (line-by-line, unsorted)

@@ -70,6 +70,31 @@ func TestScan_ReportsProjectAndSize(t *testing.T) {
 	}
 }
 
+func TestScan_TargetContainingGitRepositoryIsRisky(t *testing.T) {
+	root := t.TempDir()
+	CreateTestDir(t, filepath.Join(root, "repo/vendor/lib/.git"))
+	CreateTestDir(t, filepath.Join(root, "worktree/vendor/lib"))
+	CreateTestFile(t, filepath.Join(root, "worktree/vendor/lib"), ".git", "gitdir: elsewhere") // As in a worktree or submodule
+	CreateTestDir(t, filepath.Join(root, "plain/vendor/lib/.github"))
+	CreateTestDir(t, filepath.Join(root, "plain/.git")) // Beside the target, not in it
+
+	s := New(&config.Config{Directory: root, TargetFolders: []string{"vendor"}, Workers: 2})
+	results := CollectResults(t, s.Start(), 5*time.Second)
+	if len(results) != 3 {
+		t.Fatalf("got %d results, want 3", len(results))
+	}
+	for _, result := range results {
+		want := ""
+		if result.ParentName != "plain" {
+			want = "contains a Git repository"
+		}
+		// Only this reason counts, since the temp folder itself could be risky
+		if got := result.RiskReason; (got == "contains a Git repository") != (want != "") {
+			t.Errorf("%s: got reason %q, want %q", result.ParentName, got, want)
+		}
+	}
+}
+
 // Looking up the current directory for every folder made scans very slow, so
 // the start path must be resolved only once.
 func TestScan_ResolvesStartPathOnce(t *testing.T) {

@@ -119,7 +119,7 @@ When running in interactive mode (default), use these keyboard shortcuts:
 
 ### Safety Features
 
-- Warning indicators for risky directories (system/application paths)
+- Warning indicators for risky directories (system/application paths, home directories, whole drives, and folders containing a Git repository)
 - Confirmation prompt for risky folders, batch deletes and delete-all mode
 - Dry-run mode to preview deletions
 - Detailed error reporting
