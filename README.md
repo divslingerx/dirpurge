@@ -135,7 +135,7 @@ When running in interactive mode (default), use these keyboard shortcuts:
 
 ### Exclude patterns
 
-A folder is excluded if its path contains the pattern, for example `-E important` or `-E client/node_modules`. Matches entirely inside the starting directory's own path are ignored, so `-d ~/work -E work` still scans `~/work`. To exclude by location, use a full path. A target that contains an excluded folder is marked as risky, so it is never deleted without confirmation. On Windows, case and slash direction don't matter.
+A folder is excluded if its path contains the pattern, for example `-E important` or `-E client/node_modules`. Matches entirely inside the starting directory's own path are ignored, so `-d ~/work -E work` still scans `~/work`. To exclude by location, use a full path, or one that starts with `./`, `../` (both relative to the current directory, not to `-d`) or `~/`. Those three must exist. Full paths also match through symlinks. A target that contains an excluded folder is marked as risky, so it is never deleted without confirmation. On Windows, case and slash direction don't matter.
 
 ### Options
 

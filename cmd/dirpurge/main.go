@@ -165,6 +165,14 @@ func parseFlags() *config.Config {
 		fmt.Fprintln(os.Stderr, "Error: --full cannot be combined with --directory")
 		os.Exit(1)
 	}
+	for i, pattern := range cfg.Exclude {
+		resolved, err := resolveExclude(pattern)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: invalid exclude %q: %v\n", pattern, err)
+			os.Exit(1)
+		}
+		cfg.Exclude[i] = resolved
+	}
 	if cfg.Workers < 1 {
 		fmt.Fprintln(os.Stderr, "Error: --workers must be at least 1")
 		os.Exit(1)
@@ -224,6 +232,33 @@ func parseInterspersed(args []string) []string {
 		positional = append(positional, args[0])
 		args = args[1:]
 	}
+}
+
+// resolveExclude turns a pattern that starts with ./, ../ or ~/ into a full
+// path, since as plain text it would never match. The path must exist, so that a
+// mistake cannot leave a folder unprotected. Other patterns are kept as is.
+func resolveExclude(pattern string) (string, error) {
+	first, rest, isPath := strings.Cut(filepath.ToSlash(pattern), "/")
+	if !isPath || first != "." && first != ".." && first != "~" {
+		return pattern, nil
+	}
+
+	path := pattern
+	if first == "~" { // The shell only expands this at the start of an argument
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(home, rest)
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); err != nil {
+		return "", err
+	}
+	return config.KeepTrailingSlash(pattern, path), nil
 }
 
 // isFlagSet reports whether the flag was given on the command line.

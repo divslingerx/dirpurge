@@ -480,3 +480,30 @@ func TestCLI_FullPathExcludeAppliesThroughSymlinks(t *testing.T) {
 		})
 	}
 }
+
+func TestCLI_ExcludeAcceptsRelativeAndHomePaths(t *testing.T) {
+	for _, pattern := range []string{"./important", "./important/", "../work/important", "other-name,~/work/important"} {
+		t.Run(pattern, func(t *testing.T) {
+			home := t.TempDir()
+			root := filepath.Join(home, "work")
+			mkdirs(t, home, "work")
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Chdir(root)
+			checkKeepsImportant(t, root, "-E", pattern)
+		})
+	}
+}
+
+func TestCLI_RejectsMissingExcludePath(t *testing.T) {
+	root := t.TempDir()
+	mkdirs(t, root, "app/vendor")
+	t.Chdir(root)
+	_, stderr, code := runCLI(t, "vendor", "-D", "-y", "-E", "./missing")
+	if code != 1 || !strings.Contains(stderr, "./missing") {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and the pattern named", code, stderr)
+	}
+	if !exists(root, "app", "vendor") {
+		t.Error("deleted a folder despite an invalid exclude")
+	}
+}
